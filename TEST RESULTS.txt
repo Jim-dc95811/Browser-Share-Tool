@@ -1,0 +1,40 @@
+V6 OFFLINE VALIDATION — December 20, 2026
+========================================
+PASS  Python source compilation
+PASS  JavaScript syntax check (both browser pages)
+PASS  VP8 + Opus and VP9 + Opus synthetic WebM creation
+PASS  Fragmented input with arbitrary byte boundaries
+PASS  Late join from indexed video keyframes (FFmpeg decoded audio/video)
+PASS  Unknown-sized WebM Cluster indexing and late-join decode
+PASS  HTTP writer and reader/listener protocol over localhost
+PASS  Byte-for-byte continuous transfer
+PASS  Idempotent duplicate upload retry and out-of-order rejection
+PASS  Incomplete upload rejected without advancing the published offset
+PASS  Independent second reader does not stop publisher
+PASS  Finished-state and session replacement behavior
+PASS  Bounded history by bytes and time; stale offset returns HTTP 410
+
+Automated media/protocol test log:
+test_bounded_retention_and_expired_offset (__main__.MediaTests.test_bounded_retention_and_expired_offset) ... ok
+test_fragmentation_late_join_vp8_and_vp9 (__main__.MediaTests.test_fragmentation_late_join_vp8_and_vp9) ... ok
+test_http_live_transport (__main__.MediaTests.test_http_live_transport) ... ok
+test_time_retention_and_stale_publisher (__main__.MediaTests.test_time_retention_and_stale_publisher) ... ok
+test_unknown_size_cluster_stream (__main__.MediaTests.test_unknown_size_cluster_stream) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 10.620s
+
+OK
+
+NOT VERIFIED IN THIS ENVIRONMENT
+  Actual Edge tab screen/audio capture
+  Actual MediaSource playback in Chromium/Edge
+  Real Windows 10/Windows 11 devices, CPU and GPU decode usage
+  Performance during RDP use or GUI-less VM sessions
+  Sustained long-duration real-world playback under network impairments
+
+The available Chromium launcher in the test workspace has no browser
+binary, so browser execution was not possible. FFmpeg successfully
+decoded the reassembled synthetic WebM streams; this establishes the
+server/index/transport functionality, not the full browser UX.
+Test V6 on the actual Windows machines before treating it as proven.

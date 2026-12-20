@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Browser Recorder V6 — Live Viewer</title><style>
+:root{color-scheme:dark;font-family:Segoe UI,system-ui,sans-serif;background:#111923;color:#eff4fb}*{box-sizing:border-box}
+main{max-width:1180px;padding:22px;margin:auto}header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}h1{font-size:22px;margin:0}p{color:#acbed0;line-height:1.5;margin:8px 0}
+.video{margin:16px 0;background:#000;border:1px solid #344557;border-radius:10px;overflow:hidden;position:relative;aspect-ratio:16/9;display:grid;place-items:center}
+video{width:100%;height:100%;object-fit:contain;display:block}.overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;padding:20px;background:#0f1926a8}.overlay[hidden]{display:none}
+button,select{font:inherit;border:1px solid #46667d;border-radius:7px;padding:9px 13px;color:#f2f8ff;background:#244761}button{cursor:pointer;font-weight:600}button:disabled{opacity:.5}
+.controls{display:flex;gap:9px;align-items:center;flex-wrap:wrap}.controls label{font-size:14px;color:#acbed0}.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.metric{border:1px solid #344557;background:#1a2634;border-radius:8px;padding:13px}.metric small{color:#acbed0;display:block}.metric strong{font-size:20px;font-variant-numeric:tabular-nums}
+#status{overflow-wrap:anywhere}#status.error{color:#ffaeab}.bar{height:7px;border-radius:5px;overflow:hidden;background:#334658;margin-top:8px}.bar i{display:block;background:#53bd85;height:100%;width:0;transition:width .2s} @media(max-width:560px){main{padding:12px}.metrics{grid-template-columns:1fr}.video{border-radius:4px}h1{font-size:18px}}
+</style></head><body><main>
+<header><h1>Live viewer</h1><div class="controls"><label for="delay">Playback buffer</label><select id="delay"><option value="5">5 seconds</option><option value="10" selected>10 seconds</option><option value="20">20 seconds</option></select><button id="join">Rejoin live</button></div></header>
+<div class="video"><video id="v" playsinline></video><div id="overlay" class="overlay"><strong id="message">Waiting for a recording…</strong><button id="play" hidden>Play with sound</button></div></div>
+<div class="metrics"><div class="metric"><small>Buffered ahead</small><strong id="buffer">0.0 s</strong><div class="bar"><i id="bar"></i></div></div><div class="metric"><small>Received this connection</small><strong id="bytes">0.0 MB</strong></div><div class="metric"><small>Capture quality</small><strong id="quality">—</strong></div></div>
+<p id="status" role="status">Connecting to the VM…</p>
+<p>If the recording stops, the remaining buffered video can still play. For intentional pauses longer than the VM's rolling history, use Rejoin live.</p>
+</main><script>
+"use strict";
+const $=id=>document.getElementById(id),video=$("v");
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+let generation=0, objectURL=null, ctl=null, current=null;
+class Rejoin extends Error {}
+class NetworkError extends Error {}
+const liveDelay=()=>Number($("delay").value);
+function status(t,error=false){$("status").textContent=t;$("status").classList.toggle("error",error);}
+function overlay(t,showPlay=false){$("message").textContent=t;$("play").hidden=!showPlay;$("overlay").hidden=false;}
+function hideOverlay(){$("overlay").hidden=true;$("play").hidden=true;}
+function check(g){if(g!==generation)throw new DOMException("Replaced","AbortError");}
+async function get(path,g){
+ check(g);
+ const requestCtl=new AbortController();ctl=requestCtl;
+ const timer=setTimeout(()=>requestCtl.abort(),6500);
+ try{
+  const r=await fetch(path,{cache:"no-store",signal:requestCtl.signal});
+  check(g);
+  if(r.status===404||r.status===410)throw new Rejoin("Stream changed or old bytes expired.");
+  if(r.status!==200&&r.status!==204)throw new Error("HTTP "+r.status+" from VM");
+  if(path.startsWith("/api/live")){
+   const data=await r.json();check(g);return data.live;
+  }
+  const data=await r.arrayBuffer();check(g);
+  return {data,next:Number(r.headers.get("X-Next-Offset"))};
+ }catch(e){
+  if(g!==generation)throw new DOMException("Replaced","AbortError");
+  if(e instanceof Rejoin)throw e;
+  if(e instanceof TypeError||e.name==="AbortError")throw new NetworkError("VM connection interrupted");
+  throw e;
+ }finally{clearTimeout(timer);if(ctl===requestCtl)ctl=null;}
+}
+function waitEvent(target,name,g,action,timeout=10000){
+ return new Promise((resolve,reject)=>{
+  let timer;
+  const clean=()=>{clearTimeout(timer);target.removeEventListener(name,done);target.removeEventListener("error",bad);target.removeEventListener("abort",bad);};
+  const done=()=>{clean();try{check(g);resolve();}catch(e){reject(e);}};
+  const bad=()=>{clean();reject(new Error("Browser media parser or decoder rejected the stream."));};
+  target.addEventListener(name,done,{once:true});target.addEventListener("error",bad,{once:true});target.addEventListener("abort",bad,{once:true});
+  timer=setTimeout(()=>{clean();reject(new Error("Browser media operation timed out."));},timeout);
+  try{action();}catch(e){clean();reject(e);}
+ });
+}
+function destroy(){
+ current=null;video.pause();video.controls=false;
+ video.removeAttribute("src");video.load();
+ if(objectURL){URL.revokeObjectURL(objectURL);objectURL=null;}
+}
+function rangeAtTime(){
+ const b=video.buffered,t=video.currentTime;
+ for(let i=0;i<b.length;i++)if(t>=b.start(i)-.12&&t<=b.end(i)+.04)return {start:b.start(i),end:b.end(i),ahead:Math.max(0,b.end(i)-t)};
+ return {start:0,end:0,ahead:0};
+}
+function lastRange(){const b=video.buffered;if(!b.length)return null;const i=b.length-1;return {start:b.start(i),end:b.end(i)};}
+function updateMetrics(ctx){
+ const r=ctx.started?rangeAtTime():lastRange();
+ const ahead=r?(ctx.started?r.ahead:r.end-r.start):0;
+ $("buffer").textContent=ahead.toFixed(1)+" s";
+ $("bar").style.width=Math.min(100,100*ahead/ctx.delay)+"%";
+ $("bytes").textContent=(ctx.bytes/1048576).toFixed(1)+" MB";
+ return ahead;
+}
+async function append(ctx,data){
+ if(!data.byteLength)return;
+ const {sb,g}=ctx;
+ const perform=()=>waitEvent(sb,"updateend",g,()=>sb.appendBuffer(data));
+ try{await perform();}
+ catch(e){
+  if(e.name!=="QuotaExceededError")throw e;
+  const b=sb.buffered,cut=video.currentTime-3;
+  if(b.length&&cut>b.start(0)+1){
+   await waitEvent(sb,"updateend",g,()=>sb.remove(b.start(0),cut));await perform();
+  }else throw new Rejoin("Client media buffer is full; rejoining.");
+ }
+ ctx.bytes+=data.byteLength;
+}
+async function trim(ctx){
+ const b=ctx.sb.buffered,cut=video.currentTime-10;
+ if(ctx.started&&b.length&&cut>b.start(0)+4)
+  await waitEvent(ctx.sb,"updateend",ctx.g,()=>ctx.sb.remove(b.start(0),cut));
+}
+function playReady(ctx){
+ const r=lastRange();if(!r)return;
+ if(!ctx.started){
+  video.currentTime=Math.max(r.start, r.end-ctx.delay);
+  ctx.started=true;video.controls=true;
+ }
+ ctx.rebuffering=false;ctx.wantPlay=true;
+ video.play().then(()=>{if(current===ctx)hideOverlay();}).catch(()=>{
+  if(current===ctx){ctx.wantPlay=false;overlay("Buffer ready — click to play",true);}
+ });
+}
+$("play").onclick=()=>{if(current){current.wantPlay=true;video.play().then(hideOverlay).catch(e=>status("Playback failed: "+e.message,true));}};
+video.addEventListener("playing",()=>{if(current){current.wantPlay=true;hideOverlay();}});
+video.addEventListener("pause",()=>{
+ if(current&&current.started&&!current.rebuffering&&!video.ended)current.wantPlay=false;
+});
+video.addEventListener("ended",()=>{if(current){status("Recording ended.");overlay("Recording ended");}});
+async function watch(meta,g){
+ check(g);destroy();
+ const delay=liveDelay();
+ if(!window.MediaSource||!MediaSource.isTypeSupported(meta.mime))
+  throw new Error("This browser cannot decode "+meta.mime+". Use a current compatible Edge browser.");
+ const ms=new MediaSource();
+ objectURL=URL.createObjectURL(ms);
+ await waitEvent(ms,"sourceopen",g,()=>{video.src=objectURL;});
+ const sb=ms.addSourceBuffer(meta.mime);
+ // The byte stream contains original timestamps: do not use sequence mode.
+ ms.duration=Infinity;
+ const ctx={g,ms,sb,delay,sid:meta.sid,offset:meta.join,bytes:0,started:false,rebuffering:false,wantPlay:false,targetEnd:meta.end};
+ current=ctx;
+ $("quality").textContent=meta.quality||"WebM";
+ overlay("Building playback buffer…");
+ const id=encodeURIComponent(meta.sid);
+ let init;
+ while(!init||!init.data.byteLength){
+  check(g);
+  try{init=await get("/api/init?sid="+id,g);}
+  catch(e){if(!(e instanceof NetworkError))throw e;status(e.message+"; retrying.");}
+  if(!init||!init.data.byteLength)await sleep(500);
+ }
+ await append(ctx,init.data);
+ let lastMetaCheck=0;
+ while(true){
+  check(g);
+  if(video.error)throw new Error("Video decode error ("+video.error.code+"). Rejoin live to try again.");
+  let ahead=updateMetrics(ctx);
+  if(ctx.started&&ctx.wantPlay&&!ctx.rebuffering&&!meta.finished&&ahead<.7&&!video.paused){
+   ctx.rebuffering=true;video.pause();overlay("Rebuilding playback buffer…");status("Buffer low; waiting for media.");
+  }
+  if(Date.now()-lastMetaCheck>1800){
+   try{
+    const m=await get("/api/live?delay="+delay,g);
+    if(!m||m.sid!==ctx.sid)throw new Rejoin("New recording available.");
+    meta=m;lastMetaCheck=Date.now();
+    if(meta.error)status(meta.error,true);
+   }catch(e){if(!(e instanceof NetworkError))throw e;status("VM connection interrupted; retrying.");await sleep(650);continue;}
+  }
+  const ended=meta.finished&&ctx.offset>=meta.end;
+  if(!ctx.started){
+   const r=lastRange();
+   // On a late join, first fetch up to the live edge observed when joining.
+   if(r&&(ctx.offset>=ctx.targetEnd||ended)&&(r.end-r.start>=delay||ended)){
+    playReady(ctx);ahead=updateMetrics(ctx);
+   } else if(r&&r.end-r.start>delay+35){
+    // A long GOP may force a long join; discard old history only before playback.
+    const cut=r.end-delay-15;
+    if(cut>r.start+5)await waitEvent(sb,"updateend",g,()=>sb.remove(r.start,cut));
+   }
+  }else if(ctx.rebuffering&&(ahead>=delay||ended)&&ahead>.04){playReady(ctx);}
+  if(ended){
+   if(ms.readyState==="open"&&!sb.updating)ms.endOfStream();
+   status(meta.error?"Source ended with error: "+meta.error:"Source ended — playing remaining buffer.",!!meta.error);
+   return "ended";
+  }
+  if(ctx.started)await trim(ctx);
+  // Bounded browser buffer, especially on a low-RAM Windows 10.
+  if(ctx.started&&ahead>=delay+12){
+   status(video.paused&&!ctx.rebuffering?"Paused — buffer retained.":"Playing · buffered connection");
+   await sleep(200);continue;
+  }
+  if(ctx.offset<meta.end){
+   let piece;
+   try{piece=await get("/api/read?sid="+id+"&offset="+ctx.offset,g);}
+   catch(e){
+    if(!(e instanceof NetworkError))throw e;
+    status("Transfer interrupted; retrying the same chunk.");await sleep(500);continue;
+   }
+   if(piece.data.byteLength){
+    if(!Number.isSafeInteger(piece.next)||piece.next!==ctx.offset+piece.data.byteLength)
+     throw new Error("Received an invalid byte offset.");
+    await append(ctx,piece.data);ctx.offset=piece.next;
+    if(!ctx.started)status("Receiving ordered WebM data…");
+   }else await sleep(250);
+  }else{
+   status(ctx.started?(ctx.rebuffering?"Waiting for more data…":meta.idleSeconds>5?"Source has not sent data recently; waiting.":"Playing · waiting for next chunk"):"Building initial buffer…");
+   await sleep(250);
+  }
+ }
+}
+async function run(g){
+ while(g===generation){
+  try{
+   const meta=await get("/api/live?delay="+liveDelay(),g);
+   if(!meta||meta.join===null||!meta.initReady){
+    overlay("Waiting for the VM to start recording…");
+    status(meta?.error||"No playable keyframe yet. Start the recorder on Windows 11.",!!meta?.error);
+    await sleep(600);continue;
+   }
+   const outcome=await watch(meta,g);
+   // Retain completed media and continue playback. A new session starts automatically.
+   if(outcome==="ended"){
+    while(g===generation){await sleep(1000);let next;
+     try{next=await get("/api/live?delay="+liveDelay(),g);}catch(e){if(e instanceof NetworkError)continue;throw e;}
+     if(next&&next.sid!==meta.sid)break;
+    }
+   }
+  }catch(e){
+   if(g!==generation)return;
+   if(e instanceof NetworkError){status(e.message+"; retrying.");await sleep(600);continue;}
+   if(e instanceof Rejoin){destroy();overlay("Rejoining live…");status(e.message);await sleep(500);continue;}
+   status(e.message,true);overlay("Playback needs attention. Click Rejoin live to retry.");return;
+  }
+ }
+}
+function restart(){
+ generation++;if(ctl)ctl.abort();destroy();$("bytes").textContent="0.0 MB";$("buffer").textContent="0.0 s";$("bar").style.width="0%";
+ void run(generation);
+}
+$("join").onclick=restart;$("delay").onchange=restart;
+setInterval(()=>{if(current)updateMetrics(current);},500);
+restart();
+</script></body></html>

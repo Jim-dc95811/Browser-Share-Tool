@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Browser Recorder V6 — VM</title>
+<style>
+:root{color-scheme:light;font-family:Segoe UI,system-ui,sans-serif;color:#172538;background:#edf2f7}*{box-sizing:border-box}
+main{max-width:820px;margin:7vh auto;padding:24px}header{display:flex;align-items:center;gap:14px;margin-bottom:20px}
+.logo{background:#1761a0;color:white;border-radius:10px;width:46px;height:46px;display:grid;place-items:center;font-size:26px}
+h1{font-size:26px;margin:0}header p,p{color:#56667b;margin:4px 0;line-height:1.5}section{background:white;border:1px solid #d7e1eb;border-radius:12px;padding:22px;margin-bottom:14px}
+label{font-size:14px;font-weight:600;display:block;margin:0 0 8px}select,button{font:inherit;border-radius:7px;padding:10px 14px}select{width:100%;border:1px solid #bac9d9;background:white;color:#1b314b}
+.controls{display:flex;gap:10px;flex-wrap:wrap;margin-top:18px}button{border:0;background:#1761a0;color:white;font-weight:600;cursor:pointer}button.stop{background:#a73b38}button:disabled{opacity:.45;cursor:default}
+.status{margin:15px 0 0;padding:13px;background:#eff5fc;border-left:3px solid #1761a0;border-radius:5px;white-space:pre-wrap;overflow-wrap:anywhere}
+.status.error{background:#fff3f1;border-color:#b34235}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:14px}.stat{border:1px solid #e0e7ef;border-radius:7px;padding:10px}.stat small{display:block;color:#586c81}.stat strong{font-variant-numeric:tabular-nums;font-size:18px}
+a{color:#13518b;overflow-wrap:anywhere}ul{padding-left:20px}footer{font-size:13px;color:#56667b} @media(max-width:520px){main{margin:0;padding:16px}.stats{grid-template-columns:1fr}}
+</style></head><body><main>
+<header><span class="logo" aria-hidden="true">◉</span><div><h1>Browser Recorder V6</h1><p>Live publisher · Windows 11 VM</p></div></header>
+<section>
+<label for="quality">Capture quality</label>
+<select id="quality">
+<option value="medium" selected>720p / 30 FPS · 2.5 Mbps (recommended)</option>
+<option value="high">1080p / 30 FPS · 4 Mbps</option>
+<option value="low">480p / 30 FPS · 1 Mbps</option>
+</select>
+<p style="margin-top:10px">Open the content in another Edge tab. Start capture, select that tab, and enable tab audio. Keep this recorder tab open.</p>
+<div class="controls"><button id="start">Start capture</button><button id="stop" class="stop" disabled>Stop stream</button></div>
+<div id="status" class="status" role="status">Ready. Select Start capture.</div>
+<div class="stats"><div class="stat"><small>Time</small><strong id="time">00:00</strong></div><div class="stat"><small>Published</small><strong id="sent">0 MB</strong></div><div class="stat"><small>Upload queue</small><strong id="queue">0 MB</strong></div></div>
+</section>
+<section>
+<label>Open on the Windows 10 computer</label>
+<div id="addresses">Loading VM network addresses…</div>
+<p>The viewer waits for its playback buffer. The Windows 10 PC does not need Python.</p>
+</section>
+<footer>Experimental live stream · audio and video only · no permanent recording in this version.</footer>
+</main><script>
+"use strict";
+const $ = id => document.getElementById(id);
+const presets={low:{width:854,height:480,bitrate:1000000,label:"480p"},medium:{width:1280,height:720,bitrate:2500000,label:"720p"},high:{width:1920,height:1080,bitrate:4000000,label:"1080p"}};
+const LIMIT=48*1024*1024;
+let active=null;
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+function status(text,error=false){$("status").textContent=text;$("status").classList.toggle("error",error);}
+function controls(busy){$("start").disabled=busy;$("quality").disabled=busy;$("stop").disabled=!busy;}
+function meters(s){if(!s)return;const t=Math.floor((Date.now()-s.started)/1000);
+ $("time").textContent=Math.floor(t/60)+":"+String(t%60).padStart(2,"0");
+ $("sent").textContent=(s.sent/1048576).toFixed(1)+" MB";$("queue").textContent=(s.queued/1048576).toFixed(1)+" MB";}
+function chooseMime(){for(const type of ["video/webm;codecs=vp8,opus","video/webm;codecs=vp9,opus"])
+ if(MediaRecorder.isTypeSupported(type))return type;
+ throw new Error("This browser does not support VP8/VP9 WebM with Opus audio.");}
+async function request(path,body){
+ let last;
+ for(let i=0;i<7;i++){
+  const ctl=new AbortController(), timer=setTimeout(()=>ctl.abort(),8000);
+  try{
+   const r=await fetch(path,{method:"POST",body,signal:ctl.signal,cache:"no-store"});
+   const j=await r.json();
+   if(!r.ok){
+    const e=new Error(j.error||("HTTP "+r.status));e.permanent=r.status>=400&&r.status<500;throw e;
+   }
+   return j;
+  }catch(e){last=e;if(e.permanent)throw e;}
+  finally{clearTimeout(timer);}
+  await sleep(Math.min(2000,250*2**i));
+ }
+ throw new Error("VM server is not responding: "+last.message);
+}
+function stopCapture(s){
+ if(!s || s.stopping)return;
+ s.stopping=true;$("stop").disabled=true;
+ if(s.rec && s.rec.state!=="inactive")s.rec.stop();
+ else if(s.stream)s.stream.getTracks().forEach(t=>t.stop());
+}
+function fail(s,e){
+ if(s.failed)return;
+ s.failed=true;s.failure=e.message||String(e);
+ status("Stopped: "+s.failure,true);stopCapture(s);
+}
+async function pump(s){
+ if(s.pumping||s.failed)return;
+ s.pumping=true;
+ try{
+  while(s.items.length&&!s.failed){
+   const item=s.items[0];
+   const j=await request("/api/chunk?sid="+encodeURIComponent(s.sid)+"&seq="+item.seq,item.blob);
+   if(j.nextSequence!==item.seq+1)throw new Error("Server returned an incorrect sequence acknowledgement.");
+   s.items.shift();s.queued-=item.blob.size;s.sent+=item.blob.size;s.acked=j.nextSequence;
+   meters(s);
+  }
+ }catch(e){fail(s,e);}
+ finally{s.pumping=false;if(s.ended)void finish(s);}
+}
+async function finish(s){
+ if(s.finishing||!s.ended||s.pumping)return;
+ if(s.items.length&&!s.failed){void pump(s);return;}
+ s.finishing=true;
+ if(s.serverStarted){
+  try{await request("/api/finish?sid="+encodeURIComponent(s.sid)+"&seq="+s.acked,"{}");}
+  catch(e){if(!s.failed){s.failed=true;s.failure=e.message;}}
+ }
+ clearInterval(s.timer);s.stream?.getTracks().forEach(t=>t.stop());
+ if(active===s){active=null;controls(false);
+  status(s.failed?"Stream stopped: "+s.failure:"Stream ended. Existing viewers can finish the buffered video.",s.failed);}
+}
+$("start").onclick=async()=>{
+ if(active)return;
+ controls(true);$("stop").disabled=true;
+ const s={sid:crypto.randomUUID(),started:Date.now(),items:[],queued:0,sent:0,next:0,acked:0,failed:false,ended:false,stopping:false};
+ active=s;
+ try{
+  if(!navigator.mediaDevices?.getDisplayMedia||!window.MediaRecorder)throw new Error("Open this page in Edge on the VM using localhost.");
+  const p=presets[$("quality").value];
+  s.stream=await navigator.mediaDevices.getDisplayMedia({video:{width:{ideal:p.width},height:{ideal:p.height},frameRate:{ideal:30,max:30}},audio:true,preferCurrentTab:false,selfBrowserSurface:"exclude"});
+  const track=s.stream.getVideoTracks()[0];
+  if(!track)throw new Error("No video track selected.");
+  if(!s.stream.getAudioTracks().length)throw new Error("No tab audio selected. Start again, pick an Edge tab, and check Share tab audio.");
+  try{await track.applyConstraints({width:{max:p.width},height:{max:p.height},frameRate:{max:30}});}catch(e){/* capture settings still reported */}
+  const opts={mimeType:chooseMime(),videoBitsPerSecond:p.bitrate,audioBitsPerSecond:128000};
+  try{s.rec=new MediaRecorder(s.stream,{...opts,videoKeyFrameIntervalDuration:2000});}
+  catch(e){s.rec=new MediaRecorder(s.stream,opts);}
+  const settings=track.getSettings();
+  s.format=(settings.width||"?")+"×"+(settings.height||"?")+" @ "+(settings.frameRate||"?")+" FPS · "+s.rec.mimeType;
+  await request("/api/start",JSON.stringify({sid:s.sid,mime:s.rec.mimeType||opts.mimeType,quality:p.label}));
+  s.serverStarted=true;
+  s.rec.ondataavailable=e=>{
+   if(!e.data||!e.data.size||s.failed)return;
+   if(s.queued+e.data.size>LIMIT){fail(s,new Error("Upload backlog exceeded 48 MiB. Check the VM server."));return;}
+   s.items.push({seq:s.next++,blob:e.data});s.queued+=e.data.size;meters(s);void pump(s);
+  };
+  s.rec.onstop=()=>{s.ended=true;s.stream.getTracks().forEach(t=>t.stop());if(!s.failed)status("Finalizing queued media…");void finish(s);};
+  s.rec.onerror=e=>fail(s,e.error||new Error("Encoder error"));
+  track.onended=()=>stopCapture(s);
+  if(track.readyState==="ended")throw new Error("Screen sharing ended before capture started.");
+  s.rec.start(1000);s.started=Date.now();s.timer=setInterval(()=>meters(s),500);
+  $("stop").disabled=false;status("Publishing · "+s.format+"\nOpen the viewer on Windows 10.");
+ }catch(e){
+  s.failed=true;s.failure=e.message;s.ended=true;void finish(s);
+ }
+};
+$("stop").onclick=()=>stopCapture(active);
+window.addEventListener("beforeunload",e=>{if(active){e.preventDefault();e.returnValue="";}});
+(async()=>{try{
+ const r=await fetch("/api/info"),j=await r.json(),box=$("addresses");box.replaceChildren();
+ if(!j.ips.length){box.textContent="http://<VM-IP>:"+j.viewerPort+"/ (use ipconfig on the VM to find its IPv4 address)";return;}
+ for(const ip of j.ips){const url="http://"+ip+":"+j.viewerPort+"/",row=document.createElement("div"),a=document.createElement("a");a.href=url;a.textContent=url;a.target="_blank";a.rel="noopener";row.append(a);box.append(row);}
+}catch(e){$("addresses").textContent="Use the viewer URL printed in the VM server window.";}})();
+</script></body></html>
