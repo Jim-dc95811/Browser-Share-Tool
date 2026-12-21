@@ -1,6 +1,6 @@
-# Remote Edge Server — Theory of Operation
+# Browser LAN Broadcaster — Theory of Operation
 
-**Browser Recorder V6 | 20 December 2026**
+**V6 | 20 December 2026 | branding updated 21 December**
 
 ## 1. Purpose
 

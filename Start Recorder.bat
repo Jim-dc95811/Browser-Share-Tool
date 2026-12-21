@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-title Remote Edge Server - Browser Recorder V6
+title Browser LAN Broadcaster V6
 where /q py
 if errorlevel 1 goto try_python
 py -3 -c "import sys; sys.exit(0 if sys.version_info[0] == 3 and sys.version_info[1] >= 9 else 1)" >nul 2>&1

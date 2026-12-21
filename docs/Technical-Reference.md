@@ -1,6 +1,6 @@
-# Remote Edge Server — Technical Reference Manual
+# Browser LAN Broadcaster — Technical Reference Manual
 
-**Browser Recorder V6 | 20 December 2026**
+**V6 | 20 December 2026 | branding updated 21 December**
 
 This manual documents the V6 implementation and the project's working Windows 11-to-Windows 10 LAN arrangement. It is a companion to the [theory of operation](Theory-of-Operation.md).
 
@@ -11,7 +11,7 @@ This manual documents the V6 implementation and the project's working Windows 11
 | Windows | Windows 11, VM or physical | Windows 10 | Tested project arrangement |
 | [Microsoft Edge](https://www.microsoft.com/edge) | Required for the documented workflow | Edge or compatible Chromium browser with WebM/MSE | Browser capture, encoding and viewing |
 | [Python for Windows](https://www.python.org/downloads/windows/) | Required; 3.9 minimum, supported 64-bit 3.12+ recommended | Not required | Standard-library HTTP server and parser |
-| Remote Edge Server V6 | Entire repository folder | No local installation | Capture page, media server and receiver page |
+| Browser LAN Broadcaster V6 | Entire repository folder | No local installation | Capture page, media server and receiver page |
 | [Oracle VirtualBox](https://www.virtualbox.org/) | Optional, for a VM deployment | Not required | Host virtualization |
 | Windows Remote Desktop Connection | Optional VM control path | Optional built-in RDP client | Interactive operation, separate from video |
 | [FFmpeg / FFprobe](https://ffmpeg.org/download.html) | Optional developer test tools | Not required | Synthetic WebM creation and decode verification |
@@ -172,7 +172,7 @@ The source streaming code in this repository is the same V6 version used for tho
 
 ## 10. Scope and references
 
-Remote Edge Server provides browser-tab audio/video delivery. It does not implement interactive control or file transfer, and the viewer does not load the original web page. Use the separate Shield11 design for LAN routing, VM operation and optional RDP. The LAN connection is not a literal physical air gap. The implementation has not undergone a formal security audit.
+Browser LAN Broadcaster provides browser-tab audio/video delivery. It does not implement interactive control or file transfer, and the viewer does not load the original web page. Use the separate Shield11 design for LAN routing, VM operation and optional RDP. The LAN connection is not a literal physical air gap. The implementation has not undergone a formal security audit.
 
 - [Theory of operation](Theory-of-Operation.md)
 - [Shield11 / Windows 10 Refurbishing](https://github.com/Jim-dc95811/Windows10_Refurbishing)
