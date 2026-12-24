@@ -163,12 +163,21 @@ CEF sandbox helper in the disposable runner; the browser runs as a non-root
 user. No flags disable sandboxing or relax autoplay policy.
 
 The first [run](https://github.com/Jim-dc95811/Browser-Share-Tool/actions/runs/51489229271)
-was launched on December 23, 2026. The checkout and prerequisite installation
-succeeded; native download/build/test was still in progress at last inspection.
-We will record actual callback observations only after the job reports them.
-The second gate uses a locally created 12-second VP8/Opus test file with a silent
-audio track; it can establish PCM-delivery behavior, not audible speech fidelity
-or measured lip synchronization.
+completed on December 23, 2026. The vendor checksum, CMake configuration,
+full native link and first render callback gate **passed**. The native CEF
+process reported 360 paints at 1280×720, 158 changed sparse signatures and a
+4.092-second longest repaint gap during its motion/still/motion fixture.
+The second gate rendered 363 frames but reported no PCM callbacks and one
+main-frame load error. The CI log confirms a missing default ALSA sound device;
+that is the leading audio failure hypothesis, not a proven sole cause.
+See [run 1 observations](evidence/phase1b-run1.json).
+
+[Run 2](https://github.com/Jim-dc95811/Browser-Share-Tool/actions/runs/51490411034)
+adds an isolated PulseAudio virtual sink and an ALSA default-output preflight
+for the hosted runner's media test. The native probe and sandbox are unchanged.
+The locally generated 12-second VP8/Opus test file has a silent audio track;
+this can establish PCM-delivery behavior, not audible speech fidelity or measured
+lip synchronization.
 
 For the eventual Windows build, CEF's [sandbox setup notes](https://github.com/chromiumembedded/cef/blob/master/docs/sandbox_setup.md)
 describe the modern Windows bootstrap/client DLL arrangement (M138 and newer).
