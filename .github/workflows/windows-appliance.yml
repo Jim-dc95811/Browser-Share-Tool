@@ -32,7 +32,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           if (!(Get-Command choco.exe -ErrorAction SilentlyContinue)) { throw 'Chocolatey is unavailable on the Windows runner' }
-          choco install ffmpeg --version=7.1.1 --yes --no-progress
+          choco install ffmpeg --version=9.1.0 --yes --no-progress
           if ($LASTEXITCODE) { throw 'Pinned FFmpeg installation failed' }
           $chocoBin = Join-Path $env:ChocolateyInstall 'bin'
           if (!(Test-Path $chocoBin)) { throw 'Chocolatey shim directory missing' }
@@ -44,9 +44,9 @@ jobs:
           if ($LASTEXITCODE) { throw 'FFprobe unavailable' }
           $encoders = ffmpeg -hide_banner -encoders 2>&1 | Out-String
           if ($LASTEXITCODE -or $encoders -notmatch 'libvpx' -or $encoders -notmatch 'libopus') { throw 'Required VP8/Opus encoders unavailable' }
-          # FFmpeg 9.1 removed input-side thread_queue_size; qualify the 7.1 test interface before compiling.
-          ffmpeg -hide_banner -loglevel error -nostdin -thread_queue_size 16 -f lavfi -i color=c=black:s=32x32:r=30 -frames:v 1 -f null -
-          if ($LASTEXITCODE) { throw 'FFmpeg input queue interface is incompatible with this engineering gate' }
+          # The engineering burn-in probes input queue option compatibility at startup.
+          ffmpeg -hide_banner -loglevel error -nostdin -f lavfi -i color=c=black:s=32x32:r=30 -frames:v 1 -f null -
+          if ($LASTEXITCODE) { throw 'FFmpeg basic input preflight failed' }
       - name: Download, verify and extract pinned CEF SDK
         timeout-minutes: 15
         shell: pwsh

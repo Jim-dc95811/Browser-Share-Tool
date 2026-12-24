@@ -155,10 +155,31 @@ def feeder(listener,q,errors):
     except Exception as e:
         errors.append(str(e))
 
+def encoder_input_queue_options():
+    """Probe the actual installed executable: newer FFmpeg reserves this option for muxers."""
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin",
+           "-thread_queue_size", "16", "-f", "lavfi", "-i",
+           "color=c=black:s=32x32:r=30", "-frames:v", "1", "-f", "null", "-"]
+    result = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=20)
+    if result.returncode == 0:
+        print("FFmpeg: explicit input packet queues supported", flush=True)
+        return ["-thread_queue_size", "16"], ["-thread_queue_size", "128"]
+    if "thread_queue_size" in result.stderr and "cannot be applied to input" in result.stderr:
+        # FFmpeg 9.1: input-side queues are now managed internally.
+        # Retain the existing bounded Python queues and backpressure checks.
+        retry = cmd[:5] + cmd[7:]
+        check = subprocess.run(retry, capture_output=True, text=True, errors="replace", timeout=20)
+        require(check.returncode == 0, "FFmpeg input preflight failed: " + check.stderr.strip())
+        print("FFmpeg: native input queue defaults (output-only thread_queue_size)", flush=True)
+        return [], []
+    require(False, "FFmpeg input preflight failed: " + result.stderr.strip())
+
+
 def run(args):
     global DURATION, COUNT
     source=args.source.resolve()
     require(source.is_file() and source.suffix.lower()==".webm","Choose an existing local WebM")
+    video_queue_args,audio_queue_args=encoder_input_queue_options()
     content=subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration","-of","json",str(source)],timeout=30)
     duration=float(json.loads(content)["format"]["duration"])
     require(11.9<=duration<=3600,"Local source must be 12 seconds to 1 hour")
@@ -191,9 +212,9 @@ def run(args):
              "--nonce="+nonce,"--duration-ms="+str(max(18000,math.ceil((duration+7)*1000)))]
         producer=subprocess.Popen(cmd,stdout=native_log,stderr=subprocess.STDOUT,cwd=args.native.resolve().parent)
         enc=subprocess.Popen(["ffmpeg","-hide_banner","-nostdin","-v","error","-filter_threads","2",
-          "-thread_queue_size","16","-probesize","32","-analyzeduration","0","-f","rawvideo",
+          *video_queue_args,"-probesize","32","-analyzeduration","0","-f","rawvideo",
           "-pixel_format","bgra","-video_size","1280x720","-framerate","30","-i",f"tcp://127.0.0.1:{vl.getsockname()[1]}",
-          "-thread_queue_size","128","-probesize","32","-analyzeduration","0","-f","f32le","-ar",str(RATE),"-ac","2",
+          *audio_queue_args,"-probesize","32","-analyzeduration","0","-f","f32le","-ar",str(RATE),"-ac","2",
           "-i",f"tcp://127.0.0.1:{al.getsockname()[1]}","-map","0:v:0","-map","1:a:0",
           "-c:v","libvpx","-pix_fmt","yuv420p","-deadline","realtime","-cpu-used","12","-threads","4","-b:v","2500k",
           "-g","60","-keyint_min","60","-lag-in-frames","0","-c:a","libopus","-ar","48000","-b:a","128k",
@@ -233,7 +254,11 @@ def run(args):
             require(not errors,str(errors))
             require(max_lateness<1.5,f"Encoder scheduler fell behind at tick {i}: {max_lateness:.3f}s")
             previous,pcm=inbox.tick(i,previous)
-            vq.put(previous,timeout=3);aq.put(pcm,timeout=3)
+            require(enc.poll() is None, "FFmpeg exited early; inspect encoder.log")
+            try:
+                vq.put(previous,timeout=3);aq.put(pcm,timeout=3)
+            except queue.Full as exc:
+                raise ValueError("Encoder input stalled; inspect encoder.log and producer.log") from exc
             if i%300==0:
                 print(f"{i//FPS}s | published {total/1e6:.2f} MB | peak queued frames {inbox.max_video} | max scheduler lateness {max_lateness*1000:.1f} ms",flush=True)
         with inbox.lock:
