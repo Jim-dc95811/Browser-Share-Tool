@@ -144,41 +144,89 @@ def video_marks(path):
             begin=None
     return runs
 
-def audio_rms(path):
+FEATURE_STEP_S=.005
+TEMPLATE_BEFORE_S=.30
+TEMPLATE_AFTER_S=.38
+SEARCH_S=.60
+MIN_MATCH=.72
+MIN_MARGIN=.045
+
+def audio_features(path):
+    """Two gain-insensitive envelope features on a 5 ms grid."""
     t=frame_times(path,"a")
     require(bool(t),"no decoded audio frame timestamps")
     a=array.array("f")
     a.frombytes(ffmpeg("-i",path,"-map","0:a:0","-ac",1,"-ar",48000,"-f","f32le","-"))
-    # RMS of contiguous 10ms windows; absolute frame PTS origin.
-    n=480
-    return [(t[0]+(i+n/2)/48000,math.sqrt(sum(x*x for x in a[i:i+n])/n))
-            for i in range(0,len(a)-n+1,n)]
+    n=240
+    features=[]
+    for i in range(0,len(a)-n+1,n):
+        chunk=a[i:i+n]
+        level=math.sqrt(sum(x*x for x in chunk)/n)
+        edge=math.sqrt(sum((x-y)**2 for x,y in zip(chunk[1:],chunk[:-1]))/(n-1))
+        features.append((math.log1p(1000*level),math.log1p(1000*edge)))
+    return t[0]+n/2/48000,features
 
-def strongest(rms, center, span):
-    candidates=[v for v in rms if abs(v[0]-center)<=span]
-    require(bool(candidates),"missing audio marker window")
-    return max(candidates,key=lambda p:p[1])
+def normalized(values):
+    mean=statistics.fmean(values)
+    centered=[v-mean for v in values]
+    norm=math.sqrt(sum(v*v for v in centered))
+    return [v/norm for v in centered] if norm>1e-8 else None
 
-def check_markers(source, output):
+def score_template(templates,features,start,length):
+    window=features[start:start+length]
+    if len(window)!=length:return -1.
+    scores=[]
+    for k in range(2):
+        candidate=normalized([p[k] for p in window])
+        if candidate is None or templates[k] is None: return -1.
+        scores.append(sum(a*b for a,b in zip(templates[k],candidate)))
+    return .8*scores[0]+.2*scores[1]
+
+def match_template(source_audio,output_audio,s,o):
+    """Compare waveform envelopes, never use matches to adjust output clock."""
+    st,sf=source_audio; ot,of=output_audio
+    first=round((s-TEMPLATE_BEFORE_S-st)/FEATURE_STEP_S)
+    length=round((TEMPLATE_BEFORE_S+TEMPLATE_AFTER_S)/FEATURE_STEP_S)
+    require(first>=0 and first+length<=len(sf),"source audio template out of range")
+    template=sf[first:first+length]
+    templates=[normalized([p[k] for p in template]) for k in range(2)]
+    require(all(t is not None for t in templates),"source template lacks variation")
+    source_start=st+first*FEATURE_STEP_S
+    expected=source_start+(o-s)
+    lo=max(0,math.ceil((expected-SEARCH_S-ot)/FEATURE_STEP_S))
+    hi=min(len(of)-length,math.floor((expected+SEARCH_S-ot)/FEATURE_STEP_S))
+    require(lo<=hi,"output template out of range")
+    scores=[(score_template(templates,of,k,length),k) for k in range(lo,hi+1)]
+    best,k=max(scores)
+    # Neighboring grid points represent the same match; compare distinct
+    # alternatives separated by at least 80 ms.
+    alternatives=[v for v,j in scores if abs(j-k)*FEATURE_STEP_S>=.080-1e-9]
+    second=max(alternatives,default=-1.)
+    matched=ot+k*FEATURE_STEP_S
+    skew=matched-expected
+    confident=best>=MIN_MATCH and best-second>=MIN_MARGIN and abs(skew)<SEARCH_S-FEATURE_STEP_S
+    return {"source_video_s":round(s,4),"output_video_s":round(o,4),
+            "source_template_start_s":round(source_start,4),
+            "output_template_start_s":round(matched,4),
+            "relative_skew_ms":round(skew*1000,2),"match_score":round(best,4),
+            "distinct_match_margin":round(best-second,4),"confident":confident}
+
+def check_markers(source,output):
     sv,ov=video_marks(source),video_marks(output)
     require(len(sv)==len(MARKS),f"source marker count {len(sv)} != {len(MARKS)}")
     require(len(ov)==len(sv),f"output marker count {len(ov)} != {len(sv)}")
-    sa,oa=audio_rms(source),audio_rms(output)
-    result=[]
-    for s,o in zip(sv,ov):
-        sp,sl=strongest(sa,s,.25)
-        op,ol=strongest(oa,o+(sp-s),.45)
-        require(sl>.012 and ol>.012,"audible marker too weak or missing")
-        skew=(op-o)-(sp-s)
-        result.append({"source_video_s":round(s,4),"source_audio_peak_s":round(sp,4),
-                       "output_video_s":round(o,4),"output_audio_peak_s":round(op,4),
-                       "relative_skew_ms":round(skew*1000,2)})
+    sa,oa=audio_features(source),audio_features(output)
+    result=[match_template(sa,oa,s,o) for s,o in zip(sv,ov)]
     skew=[x["relative_skew_ms"] for x in result]
-    max_skew=max(map(abs,skew)); drift=max(skew)-min(skew)
-    return {"markers":result,"max_absolute_skew_ms":max_skew,"drift_spread_ms":round(drift,2),
-            "passed":max_skew<=MAX_SKEW_S*1000 and drift<=MAX_DRIFT_SPREAD_S*1000,
+    max_skew=max(map(abs,skew));drift=max(skew)-min(skew)
+    confident=all(x["confident"] for x in result)
+    return {"method":"v2 local audio-envelope template cross-correlation",
+            "markers":result,"max_absolute_skew_ms":max_skew,"drift_spread_ms":round(drift,2),
+            "all_matches_confident":confident,
+            "passed":confident and max_skew<=MAX_SKEW_S*1000 and drift<=MAX_DRIFT_SPREAD_S*1000,
             "limits_ms":{"max_absolute_skew":180,"drift_spread":150},
-            "note":"Coarse audible peak and visible flash check, not frame-exact lip sync; markers after 1 s only."}
+            "match_limits":{"min_correlation":MIN_MATCH,"min_distinct_margin":MIN_MARGIN},
+            "note":"Independent time-local shape matching; no correction of output timing; markers after 1 s only."}
 
 def verify_tracks(output,count):
     data=ffprobe(output,"-show_streams","-show_packets","-show_entries",
@@ -203,26 +251,53 @@ def verify_tracks(output,count):
 
 def marker_self_test(source):
     with tempfile.TemporaryDirectory(prefix="bst-marker-control-") as d:
-        delayed=Path(d)/"300ms-delayed.webm"
-        ffmpeg("-y","-i",source,"-map","0:v:0","-map","0:a:0","-c:v","copy",
-               "-af","adelay=300:all=1","-c:a","libopus",delayed)
+        root=Path(d)
+        results={}
+        controls=(
+            ("delayed_300ms","adelay=300:all=1",300),
+            ("advanced_300ms","atrim=start=0.3,asetpts=PTS-STARTPTS",-300),
+            ("resampled_quieter","aresample=44100,volume=0.5,aresample=48000",0),
+            ("silenced","volume=0",None),
+        )
         positive=check_markers(source,source)
-        negative=check_markers(source,delayed)
-        require(positive["passed"] and not negative["passed"],"marker self-test did not discriminate")
-        print(json.dumps({"marker_self_test":"PASS","positive_max_skew_ms":positive["max_absolute_skew_ms"],
-                          "negative_max_skew_ms":negative["max_absolute_skew_ms"]},indent=2))
+        require(positive["passed"],"source self-match failed")
+        for name,flt,target in controls:
+            path=root/(name+".webm")
+            ffmpeg("-y","-i",source,"-map","0:v:0","-map","0:a:0","-c:v","copy",
+                   "-af",flt,"-c:a","libopus",path)
+            report=check_markers(source,path)
+            if target is None:
+                require(not report["passed"] and not report["all_matches_confident"],
+                        "silence falsely matched audible source")
+            else:
+                require(report["all_matches_confident"],f"ambiguous control: {name}")
+                require(all(abs(x["relative_skew_ms"]-target)<=30 for x in report["markers"]),
+                        f"incorrect measured control delay: {name}")
+                require(report["passed"]==(target==0),f"wrong gate decision: {name}")
+            results[name]={"max_skew_ms":report["max_absolute_skew_ms"],
+                           "signed_marker_skews_ms":[x["relative_skew_ms"] for x in report["markers"]],
+                           "all_matches_confident":report["all_matches_confident"],
+                           "passed":report["passed"]}
+        print(json.dumps({"marker_self_test":"PASS","method":"v2 template correlation",
+                          "source_self_match_ms":positive["max_absolute_skew_ms"],
+                          "controls":results},indent=2))
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     sub=parser.add_subparsers(dest="mode",required=True)
     mk=sub.add_parser("fixture");mk.add_argument("sound",type=Path);mk.add_argument("output",type=Path)
     selftest=sub.add_parser("selftest");selftest.add_argument("source",type=Path)
+    compare=sub.add_parser("compare");compare.add_argument("source",type=Path);compare.add_argument("output",type=Path)
     en=sub.add_parser("integrate");en.add_argument("capture",type=Path);en.add_argument("source",type=Path);en.add_argument("output",type=Path)
     args=parser.parse_args()
     report={}
     try:
         if args.mode=="fixture": make_fixture(args.sound,args.output);return 0
         if args.mode=="selftest": marker_self_test(args.source);return 0
+        if args.mode=="compare":
+            report=check_markers(args.source,args.output)
+            print(json.dumps(report,indent=2))
+            return 0 if report["passed"] else 1
         report={"scope":"offline local CEF callback integration; not a live broadcast"}
         report["capture_timeline"]=encode_capture(args.capture,args.output)
         report["tracks"]=verify_tracks(args.output,report["capture_timeline"]["output_video_frames"])

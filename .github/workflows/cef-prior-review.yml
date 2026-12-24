@@ -1,0 +1,44 @@
+name: CEF prior native recording correlation review
+on:
+  push:
+    branches: [browser]
+    paths:
+      - '.github/workflows/cef-prior-review.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  prior-recording:
+    if: github.ref == 'refs/heads/browser' && github.repository == 'Jim-dc95811/Browser-Share-Tool'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Fetch the exact public research commit
+        shell: bash
+        run: |
+          git init .
+          git remote add origin "https://github.com/Jim-dc95811/Browser-Share-Tool.git"
+          git fetch --depth=1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - name: Retrieve the first native integration fixture result
+        uses: actions/download-artifact@v4
+        with:
+          name: bst-native-integration
+          run-id: 51617067906
+          repository: Jim-dc95811/Browser-Share-Tool
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/bst-prior
+      - name: Prepare original reference and review existing encoded file
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          work="$(mktemp -d "${RUNNER_TEMP}/bst-review.XXXXXXXX")"
+          probe=browser-lab/cef_probe/ci/integrate_capture.py
+          base64 --decode browser-lab/fixtures/audible-test.opus.b64 > "$work/audible-test.opus"
+          printf '%s  %s\n' db07e24cb9c70146d22b4c4ebd4ebe7d60992375d041e6f40607e2d0c4b82b15 "$work/audible-test.opus" | sha256sum --check -
+          python3 "$probe" fixture "$work/audible-test.opus" "$work/markers.webm"
+          python3 "$probe" selftest "$work/markers.webm"
+          python3 "$probe" compare "$work/markers.webm" "$RUNNER_TEMP/bst-prior/integration.webm"

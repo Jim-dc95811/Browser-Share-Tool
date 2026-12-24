@@ -1,0 +1,141 @@
+{
+  "scope": "Local reference and negative-control tests of revised measurement only, not native engine results.",
+  "control_results": {
+    "marker_self_test": "PASS",
+    "method": "v2 template correlation",
+    "source_self_match_ms": 0.0,
+    "controls": {
+      "delayed_300ms": {
+        "max_skew_ms": 301.0,
+        "signed_marker_skews_ms": [
+          301.0,
+          301.0,
+          301.0,
+          301.0,
+          301.0,
+          301.0
+        ],
+        "all_matches_confident": true,
+        "passed": false
+      },
+      "advanced_300ms": {
+        "max_skew_ms": 302.0,
+        "signed_marker_skews_ms": [
+          -302.0,
+          -302.0,
+          -302.0,
+          -302.0,
+          -302.0,
+          -302.0
+        ],
+        "all_matches_confident": true,
+        "passed": false
+      },
+      "resampled_quieter": {
+        "max_skew_ms": 1.0,
+        "signed_marker_skews_ms": [
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "all_matches_confident": true,
+        "passed": true
+      },
+      "silenced": {
+        "max_skew_ms": 596.0,
+        "signed_marker_skews_ms": [
+          596.0,
+          596.0,
+          596.0,
+          596.0,
+          596.0,
+          321.0
+        ],
+        "all_matches_confident": false,
+        "passed": false
+      }
+    }
+  },
+  "replay_reference": {
+    "method": "v2 local audio-envelope template cross-correlation",
+    "markers": [
+      {
+        "source_video_s": 1.3,
+        "output_video_s": 1.3,
+        "source_template_start_s": 1.0025,
+        "output_template_start_s": 1.0025,
+        "relative_skew_ms": 0.0,
+        "match_score": 0.9957,
+        "distinct_match_margin": 0.8091,
+        "confident": true
+      },
+      {
+        "source_video_s": 3.8,
+        "output_video_s": 3.8,
+        "source_template_start_s": 3.5025,
+        "output_template_start_s": 3.5025,
+        "relative_skew_ms": 0.0,
+        "match_score": 0.9945,
+        "distinct_match_margin": 0.4162,
+        "confident": true
+      },
+      {
+        "source_video_s": 5.3,
+        "output_video_s": 5.3,
+        "source_template_start_s": 4.9975,
+        "output_template_start_s": 4.9975,
+        "relative_skew_ms": 0.0,
+        "match_score": 0.9933,
+        "distinct_match_margin": 0.5754,
+        "confident": true
+      },
+      {
+        "source_video_s": 7.3,
+        "output_video_s": 7.3,
+        "source_template_start_s": 7.0025,
+        "output_template_start_s": 7.0025,
+        "relative_skew_ms": 0.0,
+        "match_score": 0.9955,
+        "distinct_match_margin": 0.8157,
+        "confident": true
+      },
+      {
+        "source_video_s": 9.8,
+        "output_video_s": 9.8,
+        "source_template_start_s": 9.5025,
+        "output_template_start_s": 9.5025,
+        "relative_skew_ms": 0.0,
+        "match_score": 0.9943,
+        "distinct_match_margin": 0.4402,
+        "confident": true
+      },
+      {
+        "source_video_s": 11.3,
+        "output_video_s": 11.3,
+        "source_template_start_s": 11.0025,
+        "output_template_start_s": 11.0025,
+        "relative_skew_ms": 0.0,
+        "match_score": 0.9925,
+        "distinct_match_margin": 0.5425,
+        "confident": true
+      }
+    ],
+    "max_absolute_skew_ms": 0.0,
+    "drift_spread_ms": 0.0,
+    "all_matches_confident": true,
+    "passed": true,
+    "limits_ms": {
+      "max_absolute_skew": 180,
+      "drift_spread": 150
+    },
+    "match_limits": {
+      "min_correlation": 0.72,
+      "min_distinct_margin": 0.045
+    },
+    "note": "Independent time-local shape matching; no correction of output timing; markers after 1 s only."
+  },
+  "decision": "Do not change encoder timing or numerical gate limits. Re-measure first native artifact and repeat native integration."
+}

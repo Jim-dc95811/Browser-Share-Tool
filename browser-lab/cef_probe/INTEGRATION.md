@@ -42,3 +42,22 @@ generated) are exported as test artifacts. These are not production builds.
 - Measure startup audio, still images, source transitions and long-run drift.
 - Validate shared playback on ordinary receivers, then build/test Windows.
 - Keep the engine sandbox, explicit source selection and standard WebM.
+
+## Measurement revision: v2 confidence-checked template matching
+
+The first native integration produced and completely decoded VP8/Opus,
+but the v1 loudest-nearby-peak gate failed (430 ms estimated maximum skew).
+This result remains recorded as a failure. The encoder and clock placement
+are unchanged in v2. Rather than taking the largest peak in a broad window,
+the revised checker matches a 680 ms local envelope pattern around each
+video marker using RMS and first-difference energy on a 5 ms grid. A match
+must have a correlation of at least 0.72 and a distinct alternative margin
+of 0.045. Ambiguous or missing audio is a failure, not evidence of sync.
+The same 180 ms absolute skew and 150 ms spread limits remain.
+
+Controls check both +300 ms and -300 ms, resampling and volume changes,
+silence, and the unmodified reference. The one-time prior-recording review
+checks the artifact from run 51617067906 without changing its media.
+A separate native-lab run generates a new recording for the same v2 tests.
+Results are independent of alignment: the matcher never adjusts the output.
+Release-grade lip sync, first-second capture and endurance remain future work.
