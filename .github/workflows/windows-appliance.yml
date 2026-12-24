@@ -1,0 +1,46 @@
+name: Windows appliance engineering package
+on:
+  push:
+    branches: [browser]
+    paths:
+      - 'browser-lab/windows-appliance/**'
+      - '.github/workflows/windows-appliance.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: bst-windows-appliance
+  cancel-in-progress: false
+jobs:
+  windows-build:
+    if: github.ref == 'refs/heads/browser' && github.repository == 'Jim-dc95811/Browser-Share-Tool'
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - name: Fetch exact research commit
+        shell: pwsh
+        run: |
+          git init .
+          git remote add origin https://github.com/Jim-dc95811/Browser-Share-Tool.git
+          git fetch --depth=1 origin "$env:GITHUB_SHA"
+          if ($LASTEXITCODE) {throw "Git fetch failed"}
+          git checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE) {throw "Git checkout failed"}
+      - name: Build and validate Windows appliance
+        shell: pwsh
+        run: ./browser-lab/windows-appliance/build.ps1
+      - name: Upload approved engineering package
+        uses: actions/upload-artifact@v4
+        with:
+          name: Browser-Broadcast-Appliance-Windows-x64-Engineering
+          path: ${{ runner.temp }}/bst-appliance-windows/
+          retention-days: 14
+          if-no-files-found: error
+      - name: Export failure diagnostics only
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Windows-appliance-build-diagnostics
+          path: ${{ runner.temp }}/bst-appliance-windows/smoke/*.log
+          if-no-files-found: ignore
+          retention-days: 7
