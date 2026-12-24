@@ -152,4 +152,28 @@ no raw browser picture or audio has been measured. The first native probe uses
 its own embedded motion/still fixture and an optional explicitly selected local
 WebM. `source_fixture.html` remains available for later browser tests.
 
+## Phase 1B: hosted native build and callback check
+
+The branch-only [CEF native lab workflow](../.github/workflows/cef-native-lab.yml)
+uses a short-lived Ubuntu 24.04 GitHub-hosted runner. It fetches the exact
+CEF 158 standard distribution from the official CEF host, checks the vendor
+SHA-1 integrity sidecar over HTTPS and logs a SHA-256 for future independent
+comparison. No production source is changed. The runtime uses the verified
+CEF sandbox helper in the disposable runner; the browser runs as a non-root
+user. No flags disable sandboxing or relax autoplay policy.
+
+The first [run](https://github.com/Jim-dc95811/Browser-Share-Tool/actions/runs/51489229271)
+was launched on December 23, 2026. The checkout and prerequisite installation
+succeeded; native download/build/test was still in progress at last inspection.
+We will record actual callback observations only after the job reports them.
+The second gate uses a locally created 12-second VP8/Opus test file with a silent
+audio track; it can establish PCM-delivery behavior, not audible speech fidelity
+or measured lip synchronization.
+
+For the eventual Windows build, CEF's [sandbox setup notes](https://github.com/chromiumembedded/cef/blob/master/docs/sandbox_setup.md)
+describe the modern Windows bootstrap/client DLL arrangement (M138 and newer).
+Use the supported bootstrap and matching Windows SDK rather than assuming the
+Linux executable or old Windows standalone sample is sufficient. Do not remove
+the sandbox or normal browser permission controls to simplify packaging.
+
 **Nothing here changes the V6.4 production release.**
