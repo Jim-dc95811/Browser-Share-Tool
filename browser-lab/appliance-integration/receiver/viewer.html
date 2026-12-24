@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Browser Broadcast Appliance — Viewer</title><style>
+:root{color-scheme:dark;font-family:Segoe UI,system-ui,sans-serif;background:#111923;color:#eff4fb}*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center}main{width:min(100%,calc((100vh - 30px)*1.77778));width:min(100%,calc((100dvh - 30px)*1.77778));position:relative;margin:auto}header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}h1{font-size:22px;margin:0}p{color:#acbed0;line-height:1.5;margin:8px 0}
+.video{margin:0;background:#000;overflow:hidden;position:relative;aspect-ratio:16/9;display:grid;place-items:center}
+video{width:100%;height:100%;object-fit:contain;display:block}.overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;padding:20px;background:#0f1926a8}.overlay[hidden]{display:none}
+button,select{font:inherit;border:1px solid #46667d;border-radius:7px;padding:9px 13px;color:#f2f8ff;background:#244761}button{cursor:pointer;font-weight:600}button:disabled{opacity:.5}
+.controls{display:flex;gap:9px;align-items:center;flex-wrap:wrap}.controls label{font-size:14px;color:#acbed0}.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.metric{border:1px solid #344557;background:#1a2634;border-radius:8px;padding:13px}.metric small{color:#acbed0;display:block}.metric strong{font-size:20px;font-variant-numeric:tabular-nums}
+#waitingArt{width:min(38%,280px);max-height:70%;position:relative}#waitingArt[hidden]{display:none}#waitingArt img{width:100%;height:auto;max-height:100%;border-radius:12px;display:block;animation:float 4s ease-in-out infinite}.dots{display:flex;justify-content:center;gap:7px;margin:6px}.dots i{background:#ffe3b5;width:7px;height:7px;border-radius:50%;animation:blink 1.5s ease infinite}.dots i:nth-child(2){animation-delay:.25s}.dots i:nth-child(3){animation-delay:.5s}@keyframes blink{0%,70%,100%{opacity:.35}35%{opacity:1}}@keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-4px)}}@media(prefers-reduced-motion:reduce){#waitingArt img,.dots i{animation:none}}@media(max-width:560px){#waitingArt{width:32%}.overlay{gap:4px;padding:6px}}#status{overflow-wrap:anywhere}#status.error{color:#ffaeab}.bar{height:7px;border-radius:5px;overflow:hidden;background:#334658;margin-top:8px}.bar i{display:block;background:#53bd85;height:100%;width:0;transition:width .2s} #panelToggle{width:100%;height:30px;padding:2px 10px;font-size:13px;border-radius:0;background:#1a2634;border:0;border-top:1px solid #344557}
+#panel{position:absolute;z-index:3;left:0;right:0;bottom:30px;background:#111923f5;border:1px solid #344557;border-radius:8px 8px 0 0;max-height:calc(100% - 30px);overflow:auto;padding:14px;box-shadow:0 -4px 24px #0008}#panel[hidden]{display:none}#panel .metrics{margin-top:12px}#recovery{color:#f2d8a2}#status,#recovery{font-size:14px}#recovery:empty{display:none} @media(max-width:560px){.metrics{grid-template-columns:1fr 1fr;gap:6px}.metric{padding:8px}.metric strong{font-size:16px}#panel{padding:9px}h1{font-size:17px}.controls{gap:6px}button,select{padding:6px 9px}}
+</style></head><body><main>
+
+<div class="video"><video id="v" playsinline></video><div id="overlay" class="overlay"><div id="waitingArt"><img src="/filing-lady.webp" alt="The filing lady searching her files"><div class="dots" aria-hidden="true"><i></i><i></i><i></i></div></div><strong id="message">Waiting for tab selection</strong><button id="play" hidden>Play with sound</button></div></div>
+<section id="panel" aria-label="Playback controls and information" hidden>
+<header><h1>Browser Broadcast Appliance</h1><div class="controls"><label for="delay">Playback buffer</label><select id="delay"><option value="5">5 seconds</option><option value="10" selected>10 seconds</option><option value="20">20 seconds</option></select><button id="join">Rejoin live</button></div></header>
+<div class="metrics"><div class="metric"><small>Buffered ahead</small><strong id="buffer">0.0 s</strong><div class="bar"><i id="bar"></i></div></div><div class="metric"><small>Received this connection</small><strong id="bytes">0.0 MB</strong></div><div class="metric"><small>Capture quality</small><strong id="quality">—</strong></div><div class="metric"><small>Playback mode / sync error</small><strong id="syncMetric">Connecting…</strong></div></div>
+<p id="recovery" role="status"></p>
+<p id="status" role="status">Connecting to the publisher…</p>
+<p>Synchronized playback follows the broadcaster’s shared timeline. Independent mode permits personal buffering and pauses. For room audio, use one speaker system.</p>
+</section><button id="panelToggle" aria-controls="panel" aria-expanded="false">Controls &amp; information ▴</button>
+</main><script>
+"use strict";
+const $=id=>document.getElementById(id),video=$("v");
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+let generation=0, objectURL=null, ctl=null, current=null;
+const viewerId=Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,"0")).join("");
+let clockOffset=null,bestRtt=Infinity,clockSampleAt=0,lastPresentation=null,personalDelay=Number($("delay").value);
+function applyPresentation(p){lastPresentation=p;$("delay").disabled=p.mode==="synchronized";$("delay").value=String(p.mode==="synchronized"?p.delay:personalDelay);$("syncMetric").textContent=p.mode==="synchronized"?"Synchronizing…":"Independent";}
+function nowServer(){return performance.now()/1000+(clockOffset??0);}
+function targetAt(sync){if(!sync||sync.position===null)return null;const now=nowServer();
+ const elapsed=sync.running?Math.max(0,now-sync.serverTime):sync.startAt!==null?Math.max(0,now-Math.max(sync.startAt,sync.serverTime)):0;
+ return Math.min(sync.limit,sync.position+elapsed);
+}
+class Rejoin extends Error {}
+class NetworkError extends Error {}
+const liveDelay=()=>personalDelay;
+function status(t,error=false){$("status").textContent=t;$("status").classList.toggle("error",error);}
+function overlay(t,showPlay=false,waiting=false){$("message").textContent=t;$("play").hidden=!showPlay;$("overlay").hidden=false;$("waitingArt").hidden=!waiting;}
+function hideOverlay(){$("overlay").hidden=true;$("play").hidden=true;}
+function recovery(t){
+ $("recovery").textContent=t;$("message").textContent=t;$("play").hidden=true;
+ if(current?.hasPicture){hideOverlay();}else{overlay(t);}
+}
+function clearRecovery(){
+ if($("recovery").textContent){$("recovery").textContent="";if(current?.hasPicture&&!current.autoplayBlocked)hideOverlay();}
+}
+function panel(open){$("panel").hidden=!open;$("panelToggle").textContent=open?"Controls & information ▾":"Controls & information ▴";$("panelToggle").setAttribute("aria-expanded",String(open));}
+$("panelToggle").onclick=()=>panel($("panel").hidden);
+
+function check(g){if(g!==generation)throw new DOMException("Replaced","AbortError");}
+async function get(path,g){
+ check(g);
+ const requestCtl=new AbortController();ctl=requestCtl;
+ const timer=setTimeout(()=>requestCtl.abort(),6500);
+ try{
+  const live=path.startsWith("/api/live"),t0=performance.now()/1000;
+  if(live)path+=(path.includes("?")?"&":"?")+"viewer="+viewerId;
+  const r=await fetch(path,{cache:"no-store",signal:requestCtl.signal});
+  check(g);
+  if(r.status===503)throw new NetworkError("Viewer connection limit reached");
+  if(r.status===404||r.status===410)throw new Rejoin("Stream changed or old bytes expired.");
+  if(r.status!==200&&r.status!==204)throw new Error("HTTP "+r.status+" from publisher");
+  if(path.startsWith("/api/live")){
+   const data=await r.json();check(g);const t1=performance.now()/1000;
+   if(data.sync && Number.isFinite(data.sync.serverTime)){
+    const rtt=t1-t0,sample=data.sync.serverTime-(t0+t1)/2;
+    if(clockOffset===null||t1-clockSampleAt>30||rtt<=bestRtt+.025){const reset=clockOffset===null||t1-clockSampleAt>30;clockOffset=reset?sample:clockOffset*.8+sample*.2;bestRtt=reset?rtt:Math.min(rtt,bestRtt);clockSampleAt=t1;}
+   }
+   if(!current||current.mode!==data.mode)applyPresentation(data);
+   return data.live;
+  }
+  const data=await r.arrayBuffer();check(g);
+  return {data,next:Number(r.headers.get("X-Next-Offset"))};
+ }catch(e){
+  if(g!==generation)throw new DOMException("Replaced","AbortError");
+  if(e instanceof Rejoin)throw e;
+  if(e instanceof TypeError||e.name==="AbortError")throw new NetworkError("Publisher connection interrupted");
+  throw e;
+ }finally{clearTimeout(timer);if(ctl===requestCtl)ctl=null;}
+}
+function waitEvent(target,name,g,action,timeout=10000){
+ return new Promise((resolve,reject)=>{
+  let timer;
+  const clean=()=>{clearTimeout(timer);target.removeEventListener(name,done);target.removeEventListener("error",bad);target.removeEventListener("abort",bad);};
+  const done=()=>{clean();try{check(g);resolve();}catch(e){reject(e);}};
+  const bad=()=>{clean();reject(new Error("Browser media parser or decoder rejected the stream."));};
+  target.addEventListener(name,done,{once:true});target.addEventListener("error",bad,{once:true});target.addEventListener("abort",bad,{once:true});
+  timer=setTimeout(()=>{clean();reject(new Error("Browser media operation timed out."));},timeout);
+  try{action();}catch(e){clean();reject(e);}
+ });
+}
+function destroy(){
+ current=null;$("recovery").textContent="";video.pause();video.controls=false;video.playbackRate=1;
+ video.removeAttribute("src");video.load();
+ if(objectURL){URL.revokeObjectURL(objectURL);objectURL=null;}
+}
+function rangeAtTime(){
+ const b=video.buffered,t=video.currentTime;
+ for(let i=0;i<b.length;i++)if(t>=b.start(i)-.12&&t<=b.end(i)+.04)return {start:b.start(i),end:b.end(i),ahead:Math.max(0,b.end(i)-t)};
+ return {start:0,end:0,ahead:0};
+}
+function lastRange(){const b=video.buffered;if(!b.length)return null;const i=b.length-1;return {start:b.start(i),end:b.end(i)};}
+function updateMetrics(ctx){
+ const r=ctx.started?rangeAtTime():lastRange();
+ const ahead=r?(ctx.started?r.ahead:r.end-r.start):0;
+ $("buffer").textContent=ahead.toFixed(1)+" s";
+ $("bar").style.width=Math.min(100,100*ahead/ctx.delay)+"%";
+ $("bytes").textContent=(ctx.bytes/1048576).toFixed(1)+" MB";
+ return ahead;
+}
+async function append(ctx,data){
+ if(!data.byteLength)return;
+ const {sb,g}=ctx;
+ const perform=()=>waitEvent(sb,"updateend",g,()=>sb.appendBuffer(data));
+ try{await perform();}
+ catch(e){
+  if(e.name!=="QuotaExceededError")throw e;
+  const b=sb.buffered,cut=video.currentTime-3;
+  if(b.length&&cut>b.start(0)+1){
+   await waitEvent(sb,"updateend",g,()=>sb.remove(b.start(0),cut));await perform();
+  }else throw new Rejoin("Client media buffer is full; rejoining.");
+ }
+ ctx.bytes+=data.byteLength;
+}
+async function trim(ctx){
+ const b=ctx.sb.buffered,cut=video.currentTime-10;
+ if(ctx.started&&b.length&&cut>b.start(0)+4)
+  await waitEvent(ctx.sb,"updateend",ctx.g,()=>ctx.sb.remove(b.start(0),cut));
+}
+function tryPlay(ctx){
+ if(ctx.playPending||!video.paused)return;
+ if(ctx.autoplayBlocked){overlay("Click to play with sound",true);return;}
+ ctx.playPending=true;
+ video.play().then(()=>{if(current===ctx&&!video.paused){ctx.hasPicture=true;clearRecovery();hideOverlay();}}).catch(e=>{
+  if(current!==ctx||e.name==="AbortError")return;
+  // Do not silently mute the user. Browser policy may require one gesture.
+  ctx.autoplayBlocked=true;
+  if(e.name!=="NotAllowedError")status("Playback needs a click: "+e.message,true);
+  if(!$("recovery").textContent)overlay("Click to play with sound",true);
+ }).finally(()=>{ctx.playPending=false;});
+}
+function playReady(ctx){
+ const r=lastRange();if(!r)return;
+ if(!ctx.started){
+  video.currentTime=Math.max(r.start, r.end-ctx.delay);
+  ctx.started=true;video.controls=true;
+ }
+ ctx.rebuffering=false;ctx.wantPlay=true;clearRecovery();
+ tryPlay(ctx);
+}
+$("play").onclick=()=>{
+ if(!current)return;
+ const ctx=current;ctx.autoplayBlocked=false;ctx.wantPlay=true;
+ if(ctx.mode==="synchronized"&&!ctx.finalized)syncPlayback(ctx);
+ else tryPlay(ctx);
+};
+video.addEventListener("playing",()=>{if(current){current.wantPlay=true;current.hasPicture=true;current.autoplayBlocked=false;clearRecovery();hideOverlay();}});
+video.addEventListener("pause",()=>{
+ if(current&&current.mode!=="synchronized"&&current.started&&!current.rebuffering&&!video.ended)current.wantPlay=false;
+});
+video.addEventListener("ended",()=>{if(current){status("Recording ended.");overlay("Recording ended");}});
+function available(target, margin=.08){
+ const b=video.buffered;
+ for(let i=0;i<b.length;i++)if(target>=b.start(i)-.08&&target<=b.end(i)-margin)return Math.max(b.start(i),target);
+ return null;
+}
+function pauseGroup(ctx){video.playbackRate=1;if(!video.paused)video.pause();}
+function syncPlayback(ctx){
+ if(current!==ctx||ctx.finalized||!ctx.sync||ctx.sync.position===null)return;
+ const sync=ctx.sync,target=targetAt(sync);
+ if(target===null||clockOffset===null)return;
+ const now=nowServer();
+ // If metadata is stale, avoid pretending to be synchronized.
+ if(now-sync.serverTime>3.5){pauseGroup(ctx);recovery("Waiting for shared clock…");return;}
+ const scheduled=sync.startAt!==null&&now<sync.startAt;
+ const position=available(target);
+ if(position===null){
+  pauseGroup(ctx);recovery("Building shared playback buffer…");
+  const r=lastRange();
+  if(ctx.started&&r&&target<r.start-.2)ctx.lostTarget=true;
+  return;
+ }
+ if(!ctx.started){
+  video.currentTime=position;ctx.started=true;ctx.wantPlay=true;video.controls=true;
+ }
+ if(scheduled||(!sync.running&&sync.startAt===null)){
+  pauseGroup(ctx);if(Math.abs(video.currentTime-position)>.12)video.currentTime=position;
+  if(scheduled)recovery("Group starts in "+Math.max(0,Math.ceil(sync.startAt-now))+" s");
+  else if(video.readyState>=2){ctx.hasPicture=true;recovery("Shared clock holding");$("syncMetric").textContent="Holding";}
+  else recovery("Waiting for shared buffer…");
+  return;
+ }
+ clearRecovery();
+ const drift=target-video.currentTime;
+ $("syncMetric").textContent=(drift*1000>=0?"+":"")+Math.round(drift*1000)+" ms";
+ if(Math.abs(drift)>.65||video.paused&&Math.abs(drift)>.12){
+  if(!video.seeking)video.currentTime=position;
+  video.playbackRate=1;
+ }else video.playbackRate=Math.abs(drift)<.035?1:Math.max(.95,Math.min(1.05,1+drift*.18));
+ if(ctx.wantPlay)tryPlay(ctx);
+}
+async function watch(meta,g){
+ check(g);destroy();
+ const mode=meta.mode||"independent",delay=mode==="synchronized"?meta.delay:liveDelay();
+ if(!window.MediaSource||!MediaSource.isTypeSupported(meta.mime))
+  throw new Error("This browser cannot decode "+meta.mime+". Use a current compatible browser.");
+ const ms=new MediaSource();
+ objectURL=URL.createObjectURL(ms);
+ await waitEvent(ms,"sourceopen",g,()=>{video.src=objectURL;});
+ const sb=ms.addSourceBuffer(meta.mime);
+ // The byte stream contains original timestamps: do not use sequence mode.
+ ms.duration=Infinity;
+ const ctx={g,ms,sb,delay,sid:meta.sid,offset:meta.join,bytes:0,started:false,rebuffering:false,wantPlay:false,targetEnd:meta.end,mode,sync:meta.sync,revision:meta.sync?.revision,playPending:false,autoplayBlocked:false,hasPicture:false,lostTarget:false,finalized:false};
+ current=ctx;
+ $("quality").textContent=meta.quality||"WebM";
+ overlay("Building playback buffer…");
+ const id=encodeURIComponent(meta.sid);
+ let init;
+ while(!init||!init.data.byteLength){
+  check(g);
+  try{init=await get("/api/init?sid="+id,g);}
+  catch(e){if(!(e instanceof NetworkError))throw e;status(e.message+"; retrying.");}
+  if(!init||!init.data.byteLength)await sleep(500);
+ }
+ await append(ctx,init.data);
+ let lastMetaCheck=0;
+ while(true){
+  check(g);
+  if(video.error)throw new Error("Video decode error ("+video.error.code+"). Rejoin live to try again.");
+  let ahead=updateMetrics(ctx);
+  if(mode==="independent"&&ctx.started&&ctx.wantPlay&&!ctx.rebuffering&&!meta.finished&&ahead<.7&&!video.paused){
+   ctx.rebuffering=true;video.pause();recovery("Rebuilding playback buffer…");status("Buffer low; waiting for media.");
+  }
+  if(performance.now()-lastMetaCheck>(mode==="synchronized"?450:1800)){
+   try{
+    const m=await get("/api/live?delay="+delay,g);
+    if(!m||m.sid!==ctx.sid)throw new Rejoin("New recording available.");
+    if(m.mode!==mode||mode==="synchronized"&&(m.delay!==delay||m.sync?.revision!==ctx.revision))throw new Rejoin("Shared playback settings changed.");
+    meta=m;ctx.sync=m.sync;lastMetaCheck=performance.now();
+    if(meta.error)status(meta.error,true);
+   }catch(e){if(!(e instanceof NetworkError))throw e;status("Publisher connection interrupted; retrying.");await sleep(650);continue;}
+  }
+  const ended=meta.finished&&ctx.offset>=meta.end;
+  if(mode==="synchronized"){
+   syncPlayback(ctx);
+   if(ctx.lostTarget){throw new Rejoin("Shared target aged out of local media.");}
+  }else if(!ctx.started){
+   const r=lastRange();
+   // On a late join, first fetch up to the live edge observed when joining.
+   if(r&&(ctx.offset>=ctx.targetEnd||ended)&&(r.end-r.start>=delay||ended)){
+    playReady(ctx);ahead=updateMetrics(ctx);
+   } else if(r&&r.end-r.start>delay+35){
+    // A long GOP may force a long join; discard old history only before playback.
+    const cut=r.end-delay-15;
+    if(cut>r.start+5)await waitEvent(sb,"updateend",g,()=>sb.remove(r.start,cut));
+   }
+  }else if(ctx.rebuffering&&(ahead>=delay||ended)&&ahead>.04){playReady(ctx);}
+  if(ended){
+   // Keep group clock discipline while buffered tail plays. The original
+   // stream end advances at normal speed after the last decoded block.
+   if(mode==="synchronized"){
+    const r=lastRange(),target=targetAt(ctx.sync);
+    if(r&&target!==null&&target<r.end-.25&&target<(ctx.sync?.limit??Infinity)-.05&&!video.ended){
+     await sleep(100);continue;
+    }
+    if(!ctx.started&&r){video.currentTime=r.start;ctx.started=true;video.controls=true;ctx.wantPlay=true;}
+    ctx.finalized=true;video.playbackRate=1;if(ctx.wantPlay)tryPlay(ctx);
+   }
+   if(ms.readyState==="open"&&!sb.updating)ms.endOfStream();
+   status(meta.error?"Source ended with error: "+meta.error:"Source ended — playing remaining buffer.",!!meta.error);
+   return "ended";
+  }
+  if(ctx.started)await trim(ctx);
+  // Bounded browser buffer, especially on a low-RAM Windows 10.
+  if(ctx.started&&ahead>=delay+12){
+   status(mode==="synchronized"?"Synchronized · buffer retained":video.paused&&!ctx.rebuffering?"Paused — buffer retained.":"Playing · buffered connection");
+   await sleep(200);continue;
+  }
+  if(ctx.offset<meta.end){
+   let piece;
+   try{piece=await get("/api/read?sid="+id+"&offset="+ctx.offset,g);}
+   catch(e){
+    if(!(e instanceof NetworkError))throw e;
+    status("Transfer interrupted; retrying the same chunk.");await sleep(500);continue;
+   }
+   if(piece.data.byteLength){
+    if(!Number.isSafeInteger(piece.next)||piece.next!==ctx.offset+piece.data.byteLength)
+     throw new Error("Received an invalid byte offset.");
+    await append(ctx,piece.data);ctx.offset=piece.next;
+    if(!ctx.started)status("Receiving ordered WebM data…");
+   }else await sleep(250);
+  }else{
+   status(mode==="synchronized"?"Synchronized · following shared clock":ctx.started?(ctx.rebuffering?"Waiting for more data…":meta.idleSeconds>5?"Source has not sent data recently; waiting.":"Playing · waiting for next chunk"):"Building initial buffer…");
+   await sleep(250);
+  }
+ }
+}
+async function run(g){
+ let completed=null;
+ while(g===generation){
+  try{
+   const meta=await get("/api/live?delay="+liveDelay(),g);
+   if(!meta||meta.finished||meta.sid===completed||meta.join===null||!meta.initReady||meta.mode==="synchronized"&&meta.sync?.position==null){
+    overlay(meta&&!meta.finished?"Preparing broadcast…":"Waiting for tab selection",false,true);
+    status(meta?.error||"Connected. The broadcast will appear automatically.",!!meta?.error);
+    await sleep(600);continue;
+   }
+   const outcome=await watch(meta,g);
+   // Retain completed media and continue playback. A new session starts automatically.
+   if(outcome==="ended"){
+    completed=meta.sid;
+    while(g===generation){await sleep(700);let next;
+     if(video.ended){destroy();overlay("Waiting for tab selection",false,true);status("Connected. Waiting for the next broadcast.");}
+     try{next=await get("/api/live?delay="+liveDelay(),g);}catch(e){if(e instanceof NetworkError)continue;throw e;}
+     if(next&&next.sid!==meta.sid&&!next.finished)break;
+     if(!next&&!current)break;
+    }
+   }
+  }catch(e){
+   if(g!==generation)return;
+   if(e instanceof NetworkError){status(e.message+"; retrying.");await sleep(600);continue;}
+   if(e instanceof Rejoin){destroy();overlay("Rejoining live…");status(e.message);await sleep(500);continue;}
+   status(e.message,true);overlay("Playback needs attention. Click Rejoin live to retry.");return;
+  }
+ }
+}
+function restart(){
+ generation++;if(ctl)ctl.abort();destroy();$("bytes").textContent="0.0 MB";$("buffer").textContent="0.0 s";$("bar").style.width="0%";
+ void run(generation);
+}
+$("join").onclick=restart;$("delay").onchange=()=>{personalDelay=Number($("delay").value);restart();};
+setInterval(()=>{if(current){updateMetrics(current);if(current.mode==="synchronized")syncPlayback(current);}},200);
+restart();
+</script></body></html>
