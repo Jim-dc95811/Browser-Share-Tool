@@ -1,0 +1,51 @@
+name: Appliance receiver MSE compatibility
+on:
+  push:
+    branches: [browser]
+    paths:
+      - 'browser-lab/mse-lab/**'
+      - '.github/workflows/appliance-mse-lab.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  mse-test:
+    if: github.ref == 'refs/heads/browser' && github.repository == 'Jim-dc95811/Browser-Share-Tool'
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - name: Fetch exact research commit
+        shell: pwsh
+        run: |
+          git init .
+          git remote add origin https://github.com/Jim-dc95811/Browser-Share-Tool.git
+          git fetch --depth=1 origin "$env:GITHUB_SHA"
+          if ($LASTEXITCODE) {throw "Git fetch failed"}
+          git checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE) {throw "Git checkout failed"}
+      - name: Retrieve successful 9.1 diagnostic stream
+        uses: actions/download-artifact@v4
+        with:
+          name: Browser-Broadcast-Appliance-Windows-x64-Engineering
+          run-id: 51641780742
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/mse-fixture
+      - name: Install developer-only Playwright
+        shell: pwsh
+        run: |
+          python -m pip install playwright==1.55.0
+          if ($LASTEXITCODE) {throw 'Playwright install failed'}
+      - name: Test real Microsoft Edge MSE on Windows
+        shell: pwsh
+        run: |
+          python browser-lab/mse-lab/probe.py "$env:RUNNER_TEMP/mse-fixture/smoke/live.webm"
+          if ($LASTEXITCODE) {throw 'MSE decode failed'}
+      - name: Upload detailed results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Appliance-MSE-diagnostics
+          path: mse-report.json
+          if-no-files-found: ignore
+          retention-days: 14
