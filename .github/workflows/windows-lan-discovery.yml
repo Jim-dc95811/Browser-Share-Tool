@@ -1,0 +1,57 @@
+name: Windows launcher LAN discovery gate
+on:
+  push:
+    branches: [browser]
+    paths:
+      - 'browser-lab/windows-appliance/start.py'
+      - '.github/workflows/windows-lan-discovery.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  local-addresses:
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - name: Fetch exact research commit
+        shell: pwsh
+        run: |
+          git init .
+          git remote add origin https://github.com/Jim-dc95811/Browser-Share-Tool.git
+          git fetch --depth=1 origin "$env:GITHUB_SHA"
+          if ($LASTEXITCODE) { throw 'Git fetch failed' }
+          git checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE) { throw 'Git checkout failed' }
+      - name: Verify actual Windows address discovery and bind eligibility
+        shell: pwsh
+        run: |
+          $env:PYTHONPATH = "$pwd/browser-lab/windows-appliance"
+          @'
+          import json, subprocess, sys, hashlib
+          from pathlib import Path
+          from start import bindable, discover_lan_addresses, filter_lan_addresses, choose_lan_address
+          raw = subprocess.check_output(["powershell.exe","-NoLogo","-NoProfile","-NonInteractive","-Command","Get-NetIPAddress -AddressFamily IPv4 -AddressState Preferred -ErrorAction Stop | Select-Object IPAddress,InterfaceAlias | ConvertTo-Json -Compress"], timeout=10, text=True, encoding="utf-8", errors="replace")
+          records = json.loads(raw.strip().lstrip("\ufeff"))
+          if isinstance(records, dict): records=[records]
+          expected=dict(filter_lan_addresses([(r.get("IPAddress"),r.get("InterfaceAlias") or "LAN") for r in records]))
+          actual=dict(discover_lan_addresses())
+          assert expected, "Windows runner has no bindable RFC1918 interface"
+          assert all(actual.get(ip)==label and bindable(ip) for ip,label in expected.items())
+          assert all(bindable(ip) for ip in actual)
+          assert bindable("127.0.0.1")
+          assert not bindable("192.0.2.111")
+          cases=[("192.168.2.44","Source"),("192.168.56.1","Other"),("192.168.1.2","Unassigned"),("8.8.8.8","Public"),("127.0.0.1","Loopback")]
+          valid=filter_lan_addresses(cases, lambda ip: ip in {"192.168.2.44","192.168.56.1"})
+          assert valid==cases[:2]
+          def no_prompt(_): raise AssertionError("Unexpected prompt")
+          def quiet(_): pass
+          assert choose_lan_address(valid[:1],no_prompt,quiet)=="192.168.2.44"
+          assert choose_lan_address([],no_prompt,quiet)=="127.0.0.1"
+          answers=iter(["invalid","99","1"])
+          assert choose_lan_address(valid,lambda _:next(answers),quiet)=="192.168.2.44"
+          assert choose_lan_address(valid,lambda _:"0",quiet)=="127.0.0.1"
+          import start
+          print("Launcher SHA256:",hashlib.sha256(Path(start.__file__).read_bytes()).hexdigest())
+          print("WINDOWS_LAN_DISCOVERY_GATE=PASS")
+          '@ | python -
+          if ($LASTEXITCODE) { throw 'Windows LAN discovery verification failed' }
