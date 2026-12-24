@@ -1,6 +1,6 @@
 # Browser Broadcast Appliance
 ## Theory of Operation & Engineering Handoff
-**Engineering baseline | December 24, 2026 | Revision 1.0**
+**Engineering baseline | December 24, 2026 | Revision 1.1**
 
 The design record for the first integrated Windows x64 appliance, preserving the reasoning, interface contracts, test evidence and maintenance constraints behind the delivered package. Intended for both human engineers and future AI maintainers.
 
@@ -23,7 +23,7 @@ Source baseline: 30a3f95cb64bb3ce13527b8bf52bd34ac2d9159f
 
 Repository: Jim-dc95811/Browser-Share-Tool | branch: browser-appliance-integration
 
-**Reader's guide:** 01–05 architecture and media path; 06–09 transport, synchronization and operation; 10–13 build and test evidence; 14–17 design decisions, qualification and evidence index.
+**Reader's guide:** 01–05 architecture and media path; 06–10 transport, synchronization, connected/offline operation and lifecycle; 11–14 build and test evidence; 15–18 design decisions, qualification and evidence index.
 
 <!-- PAGE -->
 # 01 | System architecture
@@ -95,7 +95,7 @@ The single batch launcher is intentionally the only operator-facing entry point.
 
 Keep the original ZIP, checksum and exact build sources together. The GitHub CI artifact is temporary delivery infrastructure; it is not the permanent software archive. The operator can retain an independent copy alongside the pinned vendor inputs.
 
-**Edition boundary.** Standalone Browser Share Tool V6.4 continues to operate with its selected conventional publishing browser (publisher 8823, audience 8824 by default). The appliance has its distinct native source and audience port 8834; it reuses the viewer-side code, not the ordinary browser publisher. Both products retain separate package identity. Concurrent use on one machine is not a tested resource-capacity guarantee.
+**Edition boundary.** Standalone Browser Share Tool V6.4 continues to operate with its selected conventional publishing browser (publisher 8823, audience 8824 by default). The appliance has its distinct native source and audience port 8834; it reuses the viewer-side code, not the ordinary browser publisher. Both products retain separate package identity. Connected and offline appliance deployments are operating profiles of the appliance edition, not additional software editions. Concurrent use on one machine is not a tested resource-capacity guarantee.
 
 The native preview controls are deliberately small: Back, Forward, Reload, URL + Go & broadcast, filtered Open file, Camera/mic, Stop, ON AIR state. The broadcaster owns adapter selection, address/QR, File Lady waiting lobby, progress and shared resync. This separation reflects the operator's actual workflow rather than duplicating general-purpose browser features.
 
@@ -230,7 +230,33 @@ Internet content needs an upstream internet route. For local files/camera and th
 The LAN service is HTTP, without authenticated or encrypted audience access. Treat the network as an explicit trust boundary, not a public web service. Do not expose the port to the internet; permit only the intended trusted private network. No claim of isolation from other people already authorized to join that LAN.
 
 <!-- PAGE -->
-# 09 | Operating lifecycle and failure handling
+# 09 | Connected and disconnected operations
+## Two deployment profiles, one media pipeline
+
+The project explicitly supports two intended classes of broadcaster. The distinction is an operational configuration and content-supply policy, not a second encoder, transport or audience player. Both use the same dedicated appliance, LAN router, QR join flow, VP8/Opus WebM stream and synchronized receiver contract.
+
+| Connected broadcaster | Frozen offline broadcaster |
+|---|---|
+| Internet access is permitted to obtain web content. | Internet access is prohibited; the appliance operates on an isolated local network. |
+| Web pages and local files can be selected as sources. | Delivered WebM files are the primary playback source. |
+| Browser and dependencies are maintained through qualified releases. | Exact approved runtime, OS configuration and application build are retained as a frozen baseline. |
+| WAN availability matters for internet sources, not for local delivery. | No WAN, cloud media relay, internet account or remote service is required for local playback and audience delivery. |
+| Test web-source compatibility after engine changes. | Validate transferred media against the frozen engine before distributing it. |
+
+**Offline content supply chain:** prepare authorized content on a separate system, deliver the WebM file through the approved offline transfer process, then open it with the appliance's filtered file chooser. The content file, not a live external service, becomes the input. The renderer plays it; the native timeline and encoder generate the ongoing distribution stream. The audience joins the same local QR address and synchronized playback session. Optional local camera/microphone use remains independent of internet access, if permitted in the deployment.
+
+```
+Internet source (connected) --+
+                              +--> CEF --> encode --> LAN --> viewers
+Delivered WebM (offline) -----+
+```
+
+**Frozen means qualified and controlled, not abandoned.** Archive the exact appliance ZIP, checksum, compatible host configuration, runtime dependencies, licenses, and a representative tested media set. Verify the origin and integrity of each delivered file; do not assume that an offline system is immune to malformed or untrusted content. If maintenance becomes necessary, prepare and qualify an offline update as a deliberate new baseline rather than reconnecting the frozen appliance to the internet. Keep network isolation and transfer policy under the operator's control.
+
+**ADR-17 — Connected versus permanently offline deployment.** Accepted: one software architecture with two operating profiles; offline WebM delivery replaces live internet acquisition. Rejected: require continuous internet reachability or separate receiver technology. Benefit: preserve long-lived installations and controlled content distribution. Cost: media preparation, transfer and version management become explicit operator tasks. Qualification: perform a complete disconnected startup, WebM playback and three-viewer endurance test with WAN absent. Prior local-media tests support the design, but final integrated offline deployment qualification remains pending. No new connectivity mode or enforcement feature is claimed to have been implemented.
+
+<!-- PAGE -->
+# 10 | Operating lifecycle and failure handling
 ## From waiting lobby to completed session
 
 1. Extract the delivered folder. Start the single batch launcher. The bundled Python GUI starts both presenter windows. CEF is started for a selected source, not attached to an existing ordinary browser.
@@ -247,7 +273,7 @@ The visible browser is source-only. A selected source is broadcast as it loads; 
 **Operational limitation:** the prototype has straightforward controls rather than complete browser chrome. No arbitrary desktop sharing, no browser replacement, no source mixing/switcher with gapless cuts, no promised live audio monitoring through host speakers. High-DPI/small-screen layout, accessibility, failure notifications and all file-type usability are still qualification work.
 
 <!-- PAGE -->
-# 10 | Build and maintenance map
+# 11 | Build and maintenance map
 ## Locate the right component before changing it
 
 | File (relative to browser-lab/appliance-integration) | Responsibility |
@@ -275,7 +301,7 @@ Pinned archive SHA-256: 8053a019ecee15f7c0bb45bdd5d9a9b2176409fec18b47ce5679181f
 **Maintenance policy:** Keep the CEF sandbox enabled. Keep the runtime-specific read/execute permissions necessary for sandbox operation; do not solve an installation problem by disabling the sandbox. Preserve vendor archives, hashes, licenses, source/redistribution requirements and CI build recipe. Update pinned versions deliberately and rebuild/retest the appliance for engine security updates; it does not inherit Edge's automatic update mechanism. Before public redistribution, audit license notices, corresponding-source obligations and all bundled dependencies. Engineering package delivery does not establish completed redistribution compliance.
 
 <!-- PAGE -->
-# 11 | Engineering chronology: discovery and recovery
+# 12 | Engineering chronology: discovery and recovery
 ## The failures that shaped the successful design
 
 | Observation | Decision / result |
@@ -299,7 +325,7 @@ Recorded browser WebM sources may not include a duration header. The engineering
 These were not interchangeable errors. Address binding failed before any audience service; queue saturation reflected an encoder feeding issue; parser rejection reflected the stream contract; missing duration reflected source metadata. Diagnose the first broken boundary, not every symptom by changing the player. Preserve the preceding successful test as a regression case.
 
 <!-- PAGE -->
-# 12 | Integrated Windows build sequence
+# 13 | Integrated Windows build sequence
 ## Release gates that prevented shipping a broken folder
 
 | Baseline | Outcome |
@@ -323,7 +349,7 @@ The final correction explicitly stops camera and microphone media tracks through
 Adapter reordered clusters: web 12/12, file 159/166, camera 60/64; maximum observed reversal one timecode tick in each run. Input/output byte counts agreed. Max scheduler lateness: 29.33, 36.33 and 18.33 ms respectively. Decoder anchors: 2, 10 and 8. The camera report records 982,016 captured source samples, zero clipped samples, 26 peak queued frames, 439,280 peak queued PCM bytes; it records camera ready and stopped. Source callbacks at start/stop can include samples beyond emitted media duration, so sample count is not proof of exact clocks. CI also verified native web interaction, two synchronized Edge viewer pages including late join/resync (timeline agreement under 0.8 s test tolerance), bundled Python/Tk/Pillow, both UI windows, QR and lobby. Simulated camera is not a physical camera qualification of the final folder.
 
 <!-- PAGE -->
-# 13 | Field evidence and present limits
+# 14 | Field evidence and present limits
 ## Record of December 24 tests
 
 | Prior Windows engineering test | Output duration | Published bytes | Peak scheduler late |
@@ -335,7 +361,7 @@ Adapter reordered clusters: web 12/12, file 159/166, camera 60/64; maximum obser
 
 Source: operator-supplied prior engineering reports, all marked passed. The long file's estimated source duration was 2,647.778 seconds (approximately 44 minutes). The operator reported three receivers remained in sync for the full roughly 45-minute test; the camera beta picture and sound were reported good. These were pre-integration acquisition trials, not evidence of final integrated camera UI or overnight stability. The camera beta report explicitly identified fake_camera=false.
 
-**Integrated appliance, initial real field result.** At about 3m23s the broadcaster screenshot showed 67.1 MB published, three viewers and "Broadcasting • Synchronized." The dedicated browser displayed the selected web-video source and ON AIR. The operator reported three receivers playing in sync. This establishes initial functional field success of the delivered source/encode/distribution path; the overnight run was still pending at this revision.
+**Integrated appliance, initial real field result.** At about 3m23s the broadcaster screenshot showed 67.1 MB published, three viewers and "Broadcasting • Synchronized." The dedicated browser displayed the selected web-video source and ON AIR. The operator reported three receivers playing in sync. This establishes initial functional field success of the delivered source/encode/distribution path; the overnight run was still pending at this revision. A later interim screenshot showed 37m18s, 741.6 MB and three viewers, with the synchronized publishing status; the operator reported the run was going great. This is a checkpoint, not the final endurance outcome.
 
 Short appliance LAN capture: 16.142 seconds, 16,540 captured packets and 34,592,477 captured frame bytes. Of the captured packets, 7,087 involved TCP 8834. There were three separate audience connections sharing one router-facing client address. Estimated captured outbound TCP payloads were 7.723, 7.637 and 7.561 MB (~22.921 MB total, ~11.36 Mbps across the sample); no TCP resets or zero-window indications were observed. Host large-segment offload affects captured packet sizes (including 567 outbound zero IPv4 length fields), so these are capture-derived estimates, not wire-certified goodput or a sustained encoder rate. The trace does not measure lip sync or speaker timing.
 
@@ -344,7 +370,7 @@ Standalone V6.4 was also shown publishing 36m40s, 442.2 MB, upload queue 0.0 MB,
 **Not yet claimed:** completed overnight endurance, final appliance camera on physical devices, all supported extensions, all websites, maximum receiver load, installer portability on clean Windows, or security/licensing audit completion.
 
 <!-- PAGE -->
-# 14 | Architecture decision register
+# 15 | Architecture decision register
 ## Product and capture decisions
 
 Each decision includes the rejected assumption or alternative, rationale and maintenance cost. The intent is a traceable technical rationale, not a reconstruction of an engineer's private deliberations.
@@ -366,7 +392,7 @@ Each decision includes the rejected assumption or alternative, rationale and mai
 **ADR-08 — File chooser filters candidates.** Accepted: show likely playable types and reject unsuitable extension inputs. Rejected: promise every file of that extension or expose the desktop. Benefit: easier use and privacy. Cost: verify actual codecs, document features and browser builds; maintain tested format matrix.
 
 <!-- PAGE -->
-# 15 | Architecture decision register
+# 16 | Architecture decision register
 ## Transport, reliability and delivery decisions
 
 **ADR-09 — WebM format boundary.** Accepted: adapter for the known encoder's complete clusters, preserves payload and track order. Rejected: silence parser errors, alter synchronization to compensate, or transcode twice. Benefit: preserve existing viewer MSE compatibility. Cost: strict validation whenever mux inputs change. Evidence: repaired parser failure, order counters, full decode.
@@ -386,15 +412,16 @@ Each decision includes the rejected assumption or alternative, rationale and mai
 **ADR-16 — Package only after regression gates.** Accepted: native compile, GUI startup, real player interaction, decode and source shutdown; retain failure diagnostics. Rejected: declaring "works" merely because a process produced bytes. Cost: CI time; hardware and long-duration checks still need operator evidence. Evidence: runs 51675308760, 51675927531, 51676871680.
 
 <!-- PAGE -->
-# 16 | Handoff rules and qualification plan
+# 17 | Handoff rules and qualification plan
 ## Protect the validated baseline
 
-Before changing anything, recreate the failing observation with a known source, record the commit/hash and distinguish source capture, timeline, mux/index, distribution and viewer playback. Use the smallest meaningful change; run the prior successful cases again. Do not modify the working standalone V6.4 or user-tested appliance folder in place. Stage a new folder/package, not individual Python replacement instructions.
+Recreate failures with a known source and record the commit/hash. Isolate capture, timeline, mux/index, distribution or playback; make the smallest meaningful change and rerun prior successes. Stage a new package rather than modifying the working V6.4 or appliance in place.
 
 | Next gate | Evidence needed |
 |---|---|
 | Overnight appliance burn-in | Elapsed time, final report/logs, actual viewers, interruptions, resync events and observed audio/video |
 | Final integrated physical camera | Consent, real default camera/mic, speech lip sync, repeated stop/restart, handle release |
+| Frozen offline deployment | WAN absent from startup through delivered-WebM playback, QR joins and three-viewer endurance; verify frozen build identity |
 | Local source matrix | Recorded WebM without duration, silent video, audio-only, image, tested documents; actual format/codecs |
 | Independent presenter usage | Play unrelated normal-browser video/audio during appliance broadcast, verify isolation by audience observation |
 | Network recovery | Late join, disconnect/rejoin, intended routed/bridged topology; preserve private LAN trust boundary |
@@ -412,12 +439,10 @@ Before changing anything, recreate the failing observation with a known source, 
 - Gate PASS / FAIL / INCONCLUSIVE, limitations and next action:
 - Evidence paths and any additional diagnostic attachments:
 
-An endurance pass is an observation for a named host, source and audience configuration, not proof of all workloads. Mark inconclusive if logs are missing or if playback was not observed. Keep historical results from earlier engineering stages separate from those of this exact integrated archive.
-
-The design goal is a free, accessible LAN media publication appliance. Product claims should be tied to evidence, not vendor comparisons or assumptions. Scale, accessibility, internet source and security coverage each require their own qualification.
+An endurance pass applies to the tested host, source and audience only. Mark inconclusive if logs or playback observations are missing. Keep prototype and integrated-build results separate. Product claims must be evidence-based; scale, accessibility, internet source and security coverage require independent qualification for this free LAN appliance.
 
 <!-- PAGE -->
-# 17 | Evidence and reproducibility index
+# 18 | Evidence and reproducibility index
 ## Immutable links and source provenance
 
 **Source code baseline** — commit 30a3f95cb64bb3ce13527b8bf52bd34ac2d9159f, browser-appliance-integration. All file references in this record are relative to browser-lab/appliance-integration unless specified. Use the commit rather than a moving branch when investigating this ZIP.
@@ -439,6 +464,6 @@ https://github.com/Jim-dc95811/Browser-Share-Tool/tree/30a3f95cb64bb3ce13527b8bf
 
 **Upstream dependencies:** pinned CEF automated builds, Chromium, Python, Tcl/Tk, Pillow, FFmpeg/libvpx/libopus, included license and credit materials. https://cef-builds.spotifycdn.com/index.html
 
-This document is a source- and evidence-based record dated December 24, 2026. It does not confer distribution rights, certify every device or website, claim acoustic simultaneity or establish final endurance. Update the addendum after the overnight evidence is available. Keep the delivered archive intact.
+Revision 1.0 recorded the integrated build, 16 decisions and qualification plan. Revision 1.1 adds the connected/disconnected operating profiles and ADR-17, an offline qualification gate and the interim endurance checkpoint; it retains the same December 24, 2026 software baseline. This document is a source- and evidence-based record dated December 24, 2026. It does not confer distribution rights, certify every device or website, claim acoustic simultaneity or establish final endurance. Update the addendum after the overnight evidence is available. Keep the delivered archive intact.
 
 **End of baseline record.**
