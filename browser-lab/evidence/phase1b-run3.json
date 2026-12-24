@@ -1,0 +1,37 @@
+{
+  "phase": "1b",
+  "run_id": 51492677428,
+  "job_id": 159132081331,
+  "cef": "158.0.7+g8900448+chromium-158.0.8127.108",
+  "result": "partial success; callback gate failed due to one main-frame load error",
+  "virtual_audio_preflight": "PASS",
+  "visual_probe": {
+    "callback_gate": "PASS",
+    "paint_callbacks": 646,
+    "changed_signatures": 287,
+    "max_paint_gap_ms": 5000.3,
+    "load_errors": 0
+  },
+  "audible_local_media_probe": {
+    "elapsed_ms": 18133.9,
+    "width": 1280,
+    "height": 720,
+    "paint_callbacks": 304,
+    "changed_signatures": 300,
+    "max_paint_gap_ms": 700.4,
+    "audio_starts": 1,
+    "audio_stops": 1,
+    "pcm_packets": 610,
+    "pcm_frames": 624640,
+    "sample_rate_hz": 44100,
+    "channels": 2,
+    "peak": 0.272344,
+    "audio_errors": 0,
+    "within_stream_pts_reversals": 0,
+    "max_pts_step_error_ms": 0.78,
+    "load_errors": 1,
+    "callback_gate": "FAIL"
+  },
+  "scope": "Local fixture only. Evidence of native raw picture and audible PCM callbacks, not live encoding, A/V synchronization, Windows compatibility, or endurance.",
+  "next": "Log media lifecycle and main-frame load error code without relaxing callback gate."
+}
