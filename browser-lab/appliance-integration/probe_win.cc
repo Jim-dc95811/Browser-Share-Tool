@@ -71,6 +71,8 @@ struct Stats {
   int width=0, height=0, sample_rate=0, channels=0, load_errors=0, local_media_aborts=0;
   bool media_play_resolved=false, media_ended=false, media_failed=false;
   bool camera_ready=false, camera_stopped=false, camera_failed=false;
+  bool stop_requested=false;
+  uint64_t shutdown_audio_errors=0;
   uint64_t camera_grants=0, camera_denials=0;
   int64_t first_pts=0, last_pts=0;
   double max_paint_gap_ms=0, max_pts_step_error_ms=0, peak=0;
@@ -124,7 +126,16 @@ class InputTask final : public CefTask {
     if(!stats_->live.poll(cmds)) {browser_->GetHost()->CloseBrowser(true);return;}
     auto host=browser_->GetHost();
     for(auto c:cmds) {
-      if(c.type==11){host->CloseBrowser(true);return;}
+      if(c.type==11){
+        {std::lock_guard<std::mutex> l(stats_->mutex);stats_->stop_requested=true;}
+        if(kCamera) {
+          auto frame=browser_->GetMainFrame();
+          if(frame)frame->ExecuteJavaScript("if(window.BSTCameraStop)window.BSTCameraStop();",frame->GetURL(),0);
+          // Let the explicitly authorized camera page release both tracks before closing CEF.
+          if(!CefPostDelayedTask(TID_UI,new CloseTask(browser_),1800))host->CloseBrowser(true);
+        } else host->CloseBrowser(true);
+        return;
+      }
       if(c.type==8){if(browser_->CanGoBack())browser_->GoBack();continue;}
       if(c.type==9){if(browser_->CanGoForward())browser_->GoForward();continue;}
       if(c.type==10){browser_->Reload();continue;}
@@ -269,7 +280,11 @@ class ProbeClient final : public CefClient, public CefRenderHandler,
   }
   void OnAudioStreamError(CefRefPtr<CefBrowser>, const CefString& message) override {
     std::fprintf(stderr,"BST_AUDIO_ERROR %s\n",message.ToString().c_str());
-    std::lock_guard<std::mutex> l(stats_->mutex); ++stats_->audio_errors;
+    std::lock_guard<std::mutex> l(stats_->mutex);
+    if(stats_->stop_requested && message.ToString()=="Socket closed unexpectedly") {
+      ++stats_->shutdown_audio_errors;
+      std::fprintf(stderr,"BST_AUDIO_SHUTDOWN socket closed after explicit stop request\n");
+    } else ++stats_->audio_errors;
   }
   void OnAfterCreated(CefRefPtr<CefBrowser> browser) override {
     browser->GetHost()->SetFocus(true);
@@ -433,7 +448,9 @@ CEF_BOOTSTRAP_EXPORT int RunConsoleMain(int argc,char* argv[],void* sandbox_info
   stats->live.close(); stats->report();
   const bool ok=!stats->live.failed && stats->live.pictures==stats->paints &&
     stats->live.packets==stats->audio_packets && stats->paints>0 &&
-    !stats->create_failed && stats->audio_errors==0 && (!kCamera||stats->camera_ready);
+    !stats->create_failed && stats->audio_errors==0 &&
+    (stats->shutdown_audio_errors==0||stats->audio_stops>=stats->audio_starts) &&
+    (!kCamera||(stats->camera_ready&&stats->camera_stopped&&!stats->camera_failed));
   std::printf("windows_appliance_source=%s pictures=%llu packets=%llu\n",ok?"PASS":"FAIL",
       (unsigned long long)stats->live.pictures,(unsigned long long)stats->live.packets);
   std::filesystem::remove_all(cache,ec);

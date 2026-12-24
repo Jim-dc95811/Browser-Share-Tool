@@ -34,6 +34,7 @@ SAMPLES=RATE//FPS
 HEADER=struct.Struct("<qqIIII")
 COMMAND=struct.Struct("<iiiiii")
 DELAY=1.2
+NO_WINDOW=getattr(subprocess,"CREATE_NO_WINDOW",0)
 SUPPORTED=(".webm",".mp4",".ogv",".ogg",".opus",".wav",".mp3",".png",".jpg",".jpeg",".gif",".webp",".bmp",".svg",".html",".htm",".txt",".pdf")
 FILTERS=[("Browser media and documents"," ".join("*"+x for x in SUPPORTED)),
          ("Video","*.webm *.mp4 *.ogv"),("Audio","*.ogg *.opus *.wav *.mp3"),
@@ -81,11 +82,11 @@ def runtime_tool(name):
 def input_queue_options(ffmpeg):
     cmd=[ffmpeg,"-hide_banner","-loglevel","error","-nostdin","-thread_queue_size","16",
          "-f","lavfi","-i","color=c=black:s=32x32:r=30","-frames:v","1","-f","null","-"]
-    r=subprocess.run(cmd,capture_output=True,text=True,errors="replace",timeout=20)
+    r=subprocess.run(cmd,capture_output=True,text=True,errors="replace",timeout=20,creationflags=NO_WINDOW)
     if r.returncode==0:return ["-thread_queue_size","16"],["-thread_queue_size","128"]
     require("thread_queue_size" in r.stderr and "cannot be applied to input" in r.stderr,
             "FFmpeg input preflight failed: "+r.stderr.strip())
-    r=subprocess.run(cmd[:5]+cmd[7:],capture_output=True,text=True,errors="replace",timeout=20)
+    r=subprocess.run(cmd[:5]+cmd[7:],capture_output=True,text=True,errors="replace",timeout=20,creationflags=NO_WINDOW)
     require(r.returncode==0,"FFmpeg input preflight failed: "+r.stderr.strip())
     return [],[]
 
@@ -257,7 +258,7 @@ class SessionRun:
             with native_log.open("wb") as nlog, encoder_log.open("wb") as elog:
                 self.status="Opening dedicated browser"
                 process=subprocess.Popen([str(self.native),source_arg,"--port="+str(h.getsockname()[1]),
-                       "--nonce="+nonce,"--duration-ms=0"],cwd=self.native.parent,stdout=nlog,stderr=subprocess.STDOUT)
+                       "--nonce="+nonce,"--duration-ms=0"],cwd=self.native.parent,stdin=subprocess.DEVNULL,stdout=nlog,stderr=subprocess.STDOUT,creationflags=NO_WINDOW)
                 rd=threading.Thread(target=self.inbox.reader,args=(h,nonce),daemon=True);rd.start();threads.append(rd)
                 timeout=time.monotonic()+35
                 with self.inbox.lock:
@@ -272,7 +273,7 @@ class SessionRun:
                     *vopt,"-probesize","32","-analyzeduration","0","-f","rawvideo","-pixel_format","bgra","-video_size","1280x720","-framerate","30","-i",f"tcp://127.0.0.1:{vl.getsockname()[1]}",
                     *aopt,"-probesize","32","-analyzeduration","0","-f","f32le","-ar",str(RATE),"-ac","2","-i",f"tcp://127.0.0.1:{al.getsockname()[1]}",
                     "-map","0:v:0","-map","1:a:0","-c:v","libvpx","-pix_fmt","yuv420p","-deadline","realtime","-cpu-used","12","-threads","4","-b:v","2500k","-g","60","-keyint_min","60","-lag-in-frames","0",
-                    "-c:a","libopus","-ar","48000","-b:a","128k","-frame_duration","20","-f","webm","-live","1","-cluster_time_limit","1000","-flush_packets","1","pipe:1"],stdout=subprocess.PIPE,stderr=elog)
+                    "-c:a","libopus","-ar","48000","-b:a","128k","-frame_duration","20","-f","webm","-live","1","-cluster_time_limit","1000","-flush_packets","1","pipe:1"],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=elog,creationflags=NO_WINDOW)
                 def drain():
                     try:
                         with (self.log_dir/"live.webm").open("xb") if self.smoke else contextlib.nullcontext() as f:

@@ -47,6 +47,7 @@ async function launch() {
   console.log('BST_CAMERA_FAILED '+e.name+' '+e.message);finish();
  }
 }
+window.BSTCameraStop=finish;
 window.addEventListener('pagehide',()=>{if(stream)stream.getTracks().forEach(t=>t.stop());});
 launch();
 </script></body></html>"""

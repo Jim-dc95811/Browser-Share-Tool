@@ -272,7 +272,7 @@ def main():
         if not (runtime/"bst_appliance.exe").is_file():raise RuntimeError("Incomplete package: native browser missing.")
         if not (ROOT/"tools"/"ffmpeg.exe").is_file():raise RuntimeError("Incomplete package: encoder missing.")
         subprocess.run(["icacls",str(runtime),"/grant","*S-1-15-2-2:(OI)(CI)(RX)"],check=True,
-                       stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+                       stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
     except Exception as e:
         messagebox.showerror("Browser Broadcast Appliance",str(e),parent=root);root.destroy();return 1
     root.deiconify();Presenter(root);root.mainloop();return 0

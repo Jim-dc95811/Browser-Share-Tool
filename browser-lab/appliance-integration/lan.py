@@ -51,7 +51,7 @@ def discover_lan_addresses():
                  "Get-NetIPAddress -AddressFamily IPv4 -AddressState Preferred "
                  "-ErrorAction Stop | Select-Object IPAddress,InterfaceAlias "
                  "| ConvertTo-Json -Compress"],
-                stderr=subprocess.DEVNULL, timeout=10,
+                stderr=subprocess.DEVNULL, timeout=10, creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0),
                 text=True, encoding="utf-8", errors="replace"
             ).strip().lstrip("\ufeff")
             records = json.loads(result) if result else []
