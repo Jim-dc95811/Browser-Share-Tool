@@ -6,6 +6,7 @@ Set CHROMIUM_PATH where needed; normal application has no extra dependencies.
 """
 import os
 import threading
+import time
 import sys
 from server import State, Server
 
@@ -31,6 +32,17 @@ Object.defineProperty(navigator.mediaDevices, 'getDisplayMedia', {configurable: 
   return stream;
 }});
 """
+def wait_js(page, expression, *, arg=None, timeout=30000):
+    # Poll from the test driver. Do not use wait_for_function's in-page
+    # string eval loop, which is blocked by the app's intentionally strict CSP.
+    deadline=time.monotonic()+timeout/1000
+    while time.monotonic()<deadline:
+        if page.evaluate(expression,arg):
+            return
+        page.wait_for_timeout(125)
+    diagnostics=page.evaluate("()=>({status:document.getElementById('status')?.textContent,message:document.getElementById('message')?.textContent,clock:document.getElementById('syncMetric')?.textContent,video:document.getElementById('v')?.currentTime})")
+    raise AssertionError(f"Timed out waiting for {expression}: {diagnostics}")
+
 def main():
     try:
         from playwright.sync_api import sync_playwright
@@ -61,8 +73,8 @@ def main():
                 recorder.add_init_script(source)
                 recorder.goto(f"http://127.0.0.1:{capture.server_port}/")
                 recorder.locator("#addresses").wait_for()
-                recorder.wait_for_function("document.getElementById('addresses').textContent.includes('http://')")
-                recorder.wait_for_function("document.getElementById('actualMode').textContent==='synchronized'")
+                wait_js(recorder,"document.getElementById('addresses').textContent.includes('http://')")
+                wait_js(recorder,"document.getElementById('actualMode').textContent==='synchronized'")
                 assert recorder.locator("#mode").input_value()=="synchronized"
                 assert recorder.locator("#groupDelay").input_value()=="10"
                 with recorder.expect_popup() as camera:
@@ -71,25 +83,26 @@ def main():
                 camera_page.wait_for_load_state()
                 assert camera_page.locator("h1").inner_text()=="Camera Viewer"
                 camera_page.close()
+                recorder.bring_to_front()
                 recorder.locator("#start").click()
-                recorder.wait_for_function("document.getElementById('status').textContent.includes('Publishing')",timeout=20000)
+                wait_js(recorder,"document.getElementById('status').textContent.includes('Publishing')",timeout=20000)
                 viewer_page.goto(f"http://127.0.0.1:{viewer.server_port}/")
                 before=viewer_page.locator(".video").bounding_box()
                 viewer_page.locator("#panelToggle").click()
-                viewer_page.wait_for_function("document.getElementById('delay').disabled")
+                wait_js(viewer_page,"document.getElementById('delay').disabled")
                 assert viewer_page.locator("#delay").input_value()=="10"
                 assert viewer_page.locator(".video").bounding_box()==before
                 viewer_page.locator("#panelToggle").click()
                 # Buffer fill and hardware/software playback can take several seconds.
-                viewer_page.wait_for_function("document.getElementById('v').currentTime > 0.1 && !document.getElementById('v').paused", timeout=45000)
+                wait_js(viewer_page,"document.getElementById('v').currentTime > 0.1 && !document.getElementById('v').paused", timeout=45000)
                 t=viewer_page.locator("#v").evaluate("(v)=>v.currentTime")
-                viewer_page.wait_for_function("(t)=>document.getElementById('v').currentTime > t+0.8",arg=t,timeout=15000)
+                wait_js(viewer_page,"(t)=>document.getElementById('v').currentTime > t+0.8",arg=t,timeout=15000)
                 with state.lock:
                     assert state.session and state.session.end>0 and state.session.index.init
                     sid=state.session.sid;received=state.session.end;codec=state.session.mime
                 print(f"Chromium encoded and played real WebM with CSP enabled: {codec}, {received} bytes, session {sid}")
                 recorder.locator("#stop").click()
-                recorder.wait_for_function("document.getElementById('status').textContent.includes('Stream ended')",timeout=15000)
+                wait_js(recorder,"document.getElementById('status').textContent.includes('Stream ended')",timeout=15000)
                 with state.lock:assert state.session.finished
                 assert not errors,errors
                 print("PASS: recorder and viewer scripts execute under CSP; same-origin requests, real encode, MSE playback and clean stop.")
