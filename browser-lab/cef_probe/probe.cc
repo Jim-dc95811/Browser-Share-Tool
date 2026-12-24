@@ -85,7 +85,8 @@ class CloseTask final : public CefTask {
 };
 
 class ProbeClient final : public CefClient, public CefRenderHandler,
-    public CefAudioHandler, public CefLifeSpanHandler, public CefLoadHandler {
+    public CefAudioHandler, public CefLifeSpanHandler, public CefLoadHandler,
+    public CefDisplayHandler {
  public:
   explicit ProbeClient(std::shared_ptr<Stats> stats, bool media)
       : stats_(std::move(stats)), media_(media) {}
@@ -93,6 +94,7 @@ class ProbeClient final : public CefClient, public CefRenderHandler,
   CefRefPtr<CefAudioHandler> GetAudioHandler() override { return this; }
   CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
   CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
+  CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
   void GetViewRect(CefRefPtr<CefBrowser>, CefRect& r) override {
     r = CefRect(0,0,kWidth,kHeight);
   }
@@ -116,13 +118,16 @@ class ProbeClient final : public CefClient, public CefRenderHandler,
   }
   // Return true only in the explicitly requested local probe process.
   // CEF captures PCM and mutes its normal audio output.
-  bool GetAudioParameters(CefRefPtr<CefBrowser>, CefAudioParameters&) override {
+  bool GetAudioParameters(CefRefPtr<CefBrowser>, CefAudioParameters& p) override {
+    std::fprintf(stderr,"BST_AUDIO_PARAMETERS rate=%d buffer=%d layout=%d\n",
+      p.sample_rate,p.frames_per_buffer,int(p.channel_layout));
     return true;
   }
   void OnAudioStreamStarted(CefRefPtr<CefBrowser>, const CefAudioParameters& p,
       int channels) override {
     std::lock_guard<std::mutex> l(stats_->mutex);
     auto& s=*stats_; ++s.audio_starts; s.sample_rate=p.sample_rate;
+    std::fprintf(stderr,"BST_AUDIO_START rate=%d channels=%d buffer=%d\n",p.sample_rate,channels,p.frames_per_buffer);
     s.channels=channels; s.have_pts=false; s.previous_frames=0;
   }
   void OnAudioStreamPacket(CefRefPtr<CefBrowser>, const float** data,
@@ -130,7 +135,7 @@ class ProbeClient final : public CefClient, public CefRenderHandler,
     if (!data || frames<=0) return;
     std::lock_guard<std::mutex> l(stats_->mutex);
     auto& s=*stats_;
-    if (!s.audio_packets) s.first_pts=pts;
+    if (!s.audio_packets) { s.first_pts=pts; std::fprintf(stderr,"BST_FIRST_PCM frames=%d pts=%lld\n",frames,(long long)pts); }
     if (s.have_pts) {
       if (pts<s.last_pts) ++s.pts_reversals;
       if (s.sample_rate>0) s.max_pts_step_error_ms=std::max(s.max_pts_step_error_ms,
@@ -145,26 +150,38 @@ class ProbeClient final : public CefClient, public CefRenderHandler,
   void OnAudioStreamStopped(CefRefPtr<CefBrowser>) override {
     std::lock_guard<std::mutex> l(stats_->mutex);
     ++stats_->audio_stops; stats_->have_pts=false;
+    std::fprintf(stderr,"BST_AUDIO_STOP\n");
   }
-  void OnAudioStreamError(CefRefPtr<CefBrowser>, const CefString&) override {
+  void OnAudioStreamError(CefRefPtr<CefBrowser>, const CefString& message) override {
+    std::fprintf(stderr,"BST_AUDIO_ERROR %s\n",message.ToString().c_str());
     std::lock_guard<std::mutex> l(stats_->mutex); ++stats_->audio_errors;
   }
   void OnAfterCreated(CefRefPtr<CefBrowser> browser) override {
     if (!CefPostDelayedTask(TID_UI,new CloseTask(browser),kDurationMs))
       browser->GetHost()->CloseBrowser(true);
   }
-  void OnLoadEnd(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, int) override {
+  void OnLoadEnd(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, int status) override {
     if (!frame->IsMain()) return;
+    std::fprintf(stderr,"BST_LOAD_END status=%d\n",status);
     { std::lock_guard<std::mutex> l(stats_->mutex); stats_->loaded=true; }
     // Explicit user-selected file only. Do not override autoplay policy;
     // if playback is denied, the report will show no audio packets.
     if (media_) frame->ExecuteJavaScript(
-      "const v=document.querySelector('video');if(v)v.play().catch(()=>{});",
+      R"JS((()=>{const v=document.querySelector('video');if(!v){console.log('BST_MEDIA_NO_VIDEO');return;}
+const state=(event)=>console.log('BST_MEDIA_'+event+' current='+v.currentTime+' ready='+v.readyState+' muted='+v.muted+' paused='+v.paused+' volume='+v.volume+' error='+(v.error?v.error.code:0));
+for(const e of ['playing','ended','pause','error'])v.addEventListener(e,()=>state(e));state('INITIAL');v.play().then(()=>state('PLAY_RESOLVED')).catch(e=>console.log('BST_MEDIA_PLAY_REJECTED '+e.name));})())JS",
       frame->GetURL(),0);
   }
   void OnLoadError(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame,
-      ErrorCode, const CefString&, const CefString&) override {
-    if (frame->IsMain()) { std::lock_guard<std::mutex> l(stats_->mutex); ++stats_->load_errors; }
+      ErrorCode code, const CefString&, const CefString&) override {
+    if (frame->IsMain()) { std::fprintf(stderr,"BST_LOAD_ERROR code=%d\n",int(code)); std::lock_guard<std::mutex> l(stats_->mutex); ++stats_->load_errors; }
+  }
+  bool OnConsoleMessage(CefRefPtr<CefBrowser>, cef_log_severity_t, const CefString& message,
+      const CefString&, int) override {
+    if (media_ && message.ToString().starts_with("BST_MEDIA_")) {
+      std::fprintf(stderr,"%s\n",message.ToString().c_str()); return true;
+    }
+    return false;
   }
   void OnBeforeClose(CefRefPtr<CefBrowser>) override { CefQuitMessageLoop(); }
  private:
