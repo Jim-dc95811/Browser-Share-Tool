@@ -16,6 +16,8 @@
 #include <mutex>
 #include <string>
 #include <unistd.h>
+#include <fstream>
+#include <vector>
 
 namespace {
 constexpr int kWidth = 1280, kHeight = 720, kDurationMs = 18000;
@@ -40,8 +42,64 @@ function tick(now){
 requestAnimationFrame(tick);
 </script>)HTML";
 
+// Bounded, explicit offline experiment. This is intentionally not the live
+// handoff queue: it records callback bytes and receipt timestamps for auditing.
+// Each run creates its own previously nonexistent private directory.
+struct CaptureSpool {
+  std::ofstream pictures, video_index, pcm, audio_index;
+  bool active=false, failed=false;
+  uint64_t picture_count=0, packet_count=0, pcm_frames=0;
+  void open(const std::filesystem::path& dir) {
+    std::error_code ec;
+    if (!std::filesystem::create_directory(dir,ec) || ec) {
+      failed=true; return;
+    }
+    std::filesystem::permissions(dir,std::filesystem::perms::owner_all,
+        std::filesystem::perm_options::replace,ec);
+    if (ec) { failed=true; return; }
+    pictures.open(dir/"frames.bgra", std::ios::binary);
+    video_index.open(dir/"video.csv");
+    pcm.open(dir/"pcm.f32",std::ios::binary);
+    audio_index.open(dir/"audio.csv");
+    active=bool(pictures)&&bool(video_index)&&bool(pcm)&&bool(audio_index);
+    failed=!active;
+    video_index<<"receipt_us,width,height\n";
+    audio_index<<"receipt_us,pts_ms,frames,rate,channels,stream\n";
+  }
+  void paint(int64_t us,const void* data,int w,int h) {
+    if (!active||failed) return;
+    // At most 640 full 720p BGRA frames, ~2.36 GB (short lab only).
+    if (w!=kWidth || h!=kHeight || picture_count>=640) { failed=true; return; }
+    pictures.write(static_cast<const char*>(data),size_t(w)*h*4);
+    video_index<<us<<','<<w<<','<<h<<'\n';
+    ++picture_count;
+    if (!pictures||!video_index) failed=true;
+  }
+  void audio(int64_t us,int64_t pts,const float** data,int frames,int rate,int ch,uint64_t stream) {
+    if (!active||failed) return;
+    // No silent replacement for an unexpected gap, invalid sample, or format.
+    if (ch!=2||rate<8000||rate>96000||frames<=0||frames>8192||
+        packet_count>=2000||pcm_frames+frames>2000000||!data[0]||!data[1]) {failed=true;return;}
+    std::vector<float> interleaved(size_t(frames)*2);
+    for (int i=0;i<frames;++i) for(int c=0;c<2;++c) {
+      if (!std::isfinite(data[c][i])) {failed=true;return;}
+      interleaved[size_t(i)*2+c]=data[c][i];
+    }
+    pcm.write(reinterpret_cast<const char*>(interleaved.data()),interleaved.size()*sizeof(float));
+    audio_index<<us<<','<<pts<<','<<frames<<','<<rate<<','<<ch<<','<<stream<<'\n';
+    ++packet_count; pcm_frames+=frames;
+    if (!pcm||!audio_index) failed=true;
+  }
+  void close() {
+    if (!active) return;
+    pictures.close(); video_index.close(); pcm.close(); audio_index.close();
+    if (!pictures||!video_index||!pcm||!audio_index) failed=true;
+  }
+};
+
 struct Stats {
   std::mutex mutex;
+  CaptureSpool capture;
   Clock::time_point start = Clock::now(), last_paint{};
   uint64_t paints=0, changed=0, last_hash=0, audio_packets=0, audio_frames=0;
   uint64_t audio_starts=0, audio_stops=0, audio_errors=0, pts_reversals=0;
@@ -118,6 +176,7 @@ class ProbeClient final : public CefClient, public CefRenderHandler,
     if (s.paints) s.max_paint_gap_ms=std::max(s.max_paint_gap_ms,
       std::chrono::duration<double,std::milli>(now-s.last_paint).count());
     ++s.paints; s.last_hash=hash; s.last_paint=now; s.width=w; s.height=h;
+    s.capture.paint(std::chrono::duration_cast<std::chrono::microseconds>(now-s.start).count(),buffer,w,h);
   }
   // Return true only in the explicitly requested local probe process.
   // CEF captures PCM and mutes its normal audio output.
@@ -136,6 +195,7 @@ class ProbeClient final : public CefClient, public CefRenderHandler,
   void OnAudioStreamPacket(CefRefPtr<CefBrowser>, const float** data,
       int frames, int64_t pts) override {
     if (!data || frames<=0) return;
+    auto now=Clock::now();
     std::lock_guard<std::mutex> l(stats_->mutex);
     auto& s=*stats_;
     if (!s.audio_packets) { s.first_pts=pts; std::fprintf(stderr,"BST_FIRST_PCM frames=%d pts=%lld\n",frames,(long long)pts); }
@@ -146,6 +206,8 @@ class ProbeClient final : public CefClient, public CefRenderHandler,
     }
     s.last_pts=pts; s.have_pts=true; s.previous_frames=frames;
     ++s.audio_packets; s.audio_frames+=frames;
+    s.capture.audio(std::chrono::duration_cast<std::chrono::microseconds>(now-s.start).count(),
+        pts,data,frames,s.sample_rate,s.channels,s.audio_starts);
     for (int c=0;c<s.channels && c<32;++c) if(data[c])
       for (int i=0;i<frames;++i) if(std::isfinite(data[c][i]))
         s.peak=std::max(s.peak,std::abs(double(data[c][i])));
@@ -259,7 +321,8 @@ int main(int argc,char* argv[]) {
   }
   bool media=false;
   std::string url;
-  if (argc==2 && std::string(argv[1]).starts_with("--media=")) {
+  std::filesystem::path capture_dir;
+  if ((argc==2||argc==3) && std::string(argv[1]).starts_with("--media=")) {
     std::error_code ec;
     auto p=std::filesystem::canonical(std::string(argv[1]).substr(8),ec);
     if (ec || p.extension()!=".webm" || !std::filesystem::is_regular_file(p,ec) || ec) {
@@ -267,8 +330,15 @@ int main(int argc,char* argv[]) {
       return 2;
     }
     url=file_url(p); media=true;
+    if (argc==3) {
+      if (!std::string(argv[2]).starts_with("--capture=") ||
+          std::string(argv[2]).size()<=10) {
+        std::fprintf(stderr,"Supply a new private directory with --capture.\n"); return 2;
+      }
+      capture_dir=std::string(argv[2]).substr(10);
+    }
   } else if (argc!=1) {
-    std::fprintf(stderr,"Usage: bst_cef_probe [--media=/absolute/local.webm]\n");
+    std::fprintf(stderr,"Usage: bst_cef_probe [--media=/absolute/local.webm [--capture=/new/private-dir]]\n");
     return 2;
   }
   CefSettings settings;
@@ -276,6 +346,12 @@ int main(int argc,char* argv[]) {
   settings.no_sandbox=false;
   settings.command_line_args_disabled=true;
   auto stats=std::make_shared<Stats>();
+  if (!capture_dir.empty()) {
+    stats->capture.open(capture_dir);
+    if (stats->capture.failed) {
+      std::fprintf(stderr,"Could not create private capture directory.\n"); return 2;
+    }
+  }
   CefRefPtr<ProbeApp> app=new ProbeApp(stats,std::move(url),media);
   if (!CefInitialize(args,settings,app,nullptr)) {
     std::fprintf(stderr,"CEF initialization did not complete.\n");
@@ -283,7 +359,15 @@ int main(int argc,char* argv[]) {
   }
   CefRunMessageLoop();
   CefShutdown();
+  stats->capture.close();
   stats->report();
+  const bool capture_ok=capture_dir.empty() || (!stats->capture.failed &&
+    stats->capture.picture_count==stats->paints && stats->capture.packet_count==stats->audio_packets &&
+    stats->capture.picture_count>1 && stats->capture.packet_count>0);
+  if (!capture_dir.empty())
+    std::printf("capture_gate=%s raw_pictures=%llu pcm_packets=%llu\n",
+      capture_ok?"PASS":"FAIL",(unsigned long long)stats->capture.picture_count,
+      (unsigned long long)stats->capture.packet_count);
   const bool visual_ok=stats->loaded && !stats->create_failed && !stats->load_errors &&
     stats->paints>1 && stats->changed>0 && stats->width==kWidth && stats->height==kHeight;
   // A direct-media navigation abort alone is not a pass: we require
@@ -296,6 +380,6 @@ int main(int argc,char* argv[]) {
     stats->sample_rate>0 && stats->channels>0 && stats->peak>0.0 &&
     stats->audio_errors==0 && stats->pts_reversals==0);
   std::printf("callback_gate=%s (not an A/V sync or encoding test)\n",
-      visual_ok && audio_ok ? "PASS":"FAIL");
-  return visual_ok && audio_ok ? 0:1;
+      visual_ok && audio_ok && capture_ok ? "PASS":"FAIL");
+  return visual_ok && audio_ok && capture_ok ? 0:1;
 }

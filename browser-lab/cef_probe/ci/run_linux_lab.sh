@@ -107,3 +107,23 @@ grep -F 'callback_gate=PASS' "$work/media.log"
 echo "::endgroup::"
 
 echo 'Native picture and audible-PCM callback gates passed (not a lip-sync test).'
+
+echo "::group::Phase 2A local fixture and checker controls"
+python3 "$probe/ci/integrate_capture.py" fixture "$work/audible-test.opus" "$work/markers.webm"
+python3 "$probe/ci/integrate_capture.py" selftest "$work/markers.webm"
+echo "::endgroup::"
+
+echo "::group::Native capture spool (explicit local marker fixture)"
+timeout --kill-after=5s 75s xvfb-run -a -s '-screen 0 1280x720x24' \
+  "$bin" "--media=$work/markers.webm" "--capture=$work/native-capture" | tee "$work/capture.log"
+grep -F 'callback_gate=PASS' "$work/capture.log"
+grep -F 'capture_gate=PASS' "$work/capture.log"
+echo "::endgroup::"
+
+echo "::group::Independent WebM encoding and source/output timing check"
+export_dir="$RUNNER_TEMP/bst-integration-output"
+mkdir -m 700 "$export_dir"
+result=0
+python3 "$probe/ci/integrate_capture.py" integrate "$work/native-capture" "$work/markers.webm" "$export_dir/integration.webm" || result=$?
+echo "::endgroup::"
+exit "$result"

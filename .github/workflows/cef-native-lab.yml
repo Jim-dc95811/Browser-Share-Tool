@@ -34,3 +34,11 @@ jobs:
       - name: Build the exact native CEF probe and measure callbacks
         shell: bash
         run: bash browser-lab/cef_probe/ci/run_linux_lab.sh
+      - name: Export only the encoded integration sample and report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bst-native-integration
+          path: ${{ runner.temp }}/bst-integration-output/
+          if-no-files-found: ignore
+          retention-days: 7

@@ -1,0 +1,90 @@
+{
+  "scope": "Local replay control only, using decoded source fixture bytes and constructed callback indexes, not native CEF capture.",
+  "capture_timeline": {
+    "raw_pictures": 360,
+    "raw_pcm_packets": 600,
+    "input_sample_rate": 48000,
+    "pcm_frames": 576000,
+    "output_video_frames": 360,
+    "clock_start_us": 0,
+    "estimated_audio_anchor_us": 0,
+    "receipt_offset_spread_ms": 0.0,
+    "repeated_frames": 0,
+    "pre_picture_blank_frames": 0,
+    "audio_lead_silence_ms": 0.0,
+    "audio_tail_silence_ms": 0.0,
+    "note": "Audio offset estimate from callback receipt and PTS; no source marker used to align the output."
+  },
+  "tracks": {
+    "packet_counts": {
+      "video": 360,
+      "audio": 601
+    },
+    "end_times_s": {
+      "video": 12.0,
+      "audio": 12.014
+    },
+    "complete_decode": true
+  },
+  "markers": {
+    "markers": [
+      {
+        "source_video_s": 1.3,
+        "source_audio_peak_s": 1.315,
+        "output_video_s": 1.3,
+        "output_audio_peak_s": 1.315,
+        "relative_skew_ms": 0.0
+      },
+      {
+        "source_video_s": 3.8,
+        "source_audio_peak_s": 3.855,
+        "output_video_s": 3.8,
+        "output_audio_peak_s": 3.855,
+        "relative_skew_ms": 0.0
+      },
+      {
+        "source_video_s": 5.3,
+        "source_audio_peak_s": 5.355,
+        "output_video_s": 5.3,
+        "output_audio_peak_s": 5.355,
+        "relative_skew_ms": 0.0
+      },
+      {
+        "source_video_s": 7.3,
+        "source_audio_peak_s": 7.485,
+        "output_video_s": 7.3,
+        "output_audio_peak_s": 7.485,
+        "relative_skew_ms": 0.0
+      },
+      {
+        "source_video_s": 9.8,
+        "source_audio_peak_s": 9.855,
+        "output_video_s": 9.8,
+        "output_audio_peak_s": 9.855,
+        "relative_skew_ms": 0.0
+      },
+      {
+        "source_video_s": 11.3,
+        "source_audio_peak_s": 11.365,
+        "output_video_s": 11.3,
+        "output_audio_peak_s": 11.365,
+        "relative_skew_ms": 0.0
+      }
+    ],
+    "max_absolute_skew_ms": 0.0,
+    "drift_spread_ms": 0.0,
+    "passed": true,
+    "limits_ms": {
+      "max_absolute_skew": 180,
+      "drift_spread": 150
+    },
+    "note": "Coarse audible peak and visible flash check, not frame-exact lip sync; markers after 1 s only."
+  },
+  "passed": true,
+  "negative_control": {
+    "audio_delay_ms": 300,
+    "checker_rejected": true,
+    "max_measured_skew_ms": 301.0
+  },
+  "cef_header_compile": "PASS"
+}
