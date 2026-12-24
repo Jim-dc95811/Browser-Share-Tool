@@ -47,7 +47,8 @@ if ($Stage -in @('all','prepare')) {
 if ($Stage -in @('all','compile')) {
     Assert-Sdk
     Checkpoint 'Configuring native Windows Release build'
-    cmake -S $src -B "$work/build" -G 'Visual Studio 17 2022' -A x64 "-DCEF_ROOT=$sdk"
+    $sdkCmake = $sdk.Replace('\','/')
+    cmake -S $src -B "$work/build" -G 'Visual Studio 17 2022' -A x64 "-DCEF_ROOT:PATH=$sdkCmake"
     if ($LASTEXITCODE) {throw 'CMake configure failed'}
     Checkpoint 'Compiling native Windows Release build'
     cmake --build "$work/build" --config Release --parallel 2
