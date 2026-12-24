@@ -1,0 +1,255 @@
+// Browser Share Tool browser lab, Phase 1A: raw callback instrumentation.
+// Linux x64 / CEF 158. No broadcaster, network listener, or browser recording API.
+#include "include/cef_app.h"
+#include "include/cef_client.h"
+#include "include/cef_parser.h"
+#include "include/cef_task.h"
+#include "include/base/cef_compiler_specific.h"
+#include "include/cef_version.h"
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <filesystem>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <unistd.h>
+
+namespace {
+constexpr int kWidth = 1280, kHeight = 720, kDurationMs = 18000;
+using Clock = std::chrono::steady_clock;
+const char kFixture[] = R"HTML(<!doctype html><meta charset="utf-8">
+<title>BST native callback test</title><style>
+body{margin:0;background:#10222f;color:white;font:36px sans-serif;overflow:hidden}
+h1{margin:40px}#box{position:absolute;top:260px;width:180px;height:180px;
+background:#19b7dc;left:60px}#label{position:absolute;bottom:50px;left:40px}
+</style><h1>Browser Share Tool | Native render test</h1>
+<div id="box"></div><div id="label">Motion</div><script>
+const start=performance.now(),box=document.getElementById('box'),
+label=document.getElementById('label');
+let old='';
+function tick(now){
+  const t=(now-start)/1000, still=t>=5&&t<10;
+  const phase=still?'Still':(t<5?'Motion 1':'Motion 2');
+  if(phase!==old){label.textContent=phase;old=phase}
+  if(!still)box.style.transform='translateX('+Math.round(450+400*Math.sin(t*2))+'px)';
+  if(t<16)requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+</script>)HTML";
+
+struct Stats {
+  std::mutex mutex;
+  Clock::time_point start = Clock::now(), last_paint{};
+  uint64_t paints=0, changed=0, last_hash=0, audio_packets=0, audio_frames=0;
+  uint64_t audio_starts=0, audio_stops=0, audio_errors=0, pts_reversals=0;
+  int width=0, height=0, sample_rate=0, channels=0, load_errors=0;
+  int64_t first_pts=0, last_pts=0;
+  double max_paint_gap_ms=0, max_pts_step_error_ms=0, peak=0;
+  int previous_frames=0;
+  bool have_pts=false, loaded=false, create_failed=false;
+  double elapsed_ms() const {
+    return std::chrono::duration<double,std::milli>(Clock::now()-start).count();
+  }
+  void report() {
+    std::lock_guard<std::mutex> l(mutex);
+    std::printf("\nCEF native callback report\n"
+      "cef=%s elapsed_ms=%.1f loaded=%d create_failed=%d load_errors=%d\n"
+      "view=%dx%d paint_callbacks=%llu changed_signatures=%llu max_paint_gap_ms=%.1f\n"
+      "audio_starts=%llu audio_stops=%llu packets=%llu frames=%llu "
+      "last_sample_rate=%d last_channels=%d peak=%.6f errors=%llu\n"
+      "first_audio_pts_epoch_ms=%lld last_audio_pts_epoch_ms=%lld "
+      "within_stream_pts_reversals=%llu max_pts_step_error_ms=%.3f\n",
+      CEF_VERSION, elapsed_ms(), int(loaded), int(create_failed), load_errors,
+      width,height,(unsigned long long)paints,(unsigned long long)changed,max_paint_gap_ms,
+      (unsigned long long)audio_starts,(unsigned long long)audio_stops,
+      (unsigned long long)audio_packets,(unsigned long long)audio_frames,
+      sample_rate,channels,peak,(unsigned long long)audio_errors,
+      (long long)first_pts,(long long)last_pts,(unsigned long long)pts_reversals,max_pts_step_error_ms);
+    std::fflush(stdout);
+  }
+};
+
+class CloseTask final : public CefTask {
+ public:
+  explicit CloseTask(CefRefPtr<CefBrowser> b) : browser_(b) {}
+  void Execute() override {
+    if (browser_ && browser_->IsValid()) browser_->GetHost()->CloseBrowser(true);
+    browser_ = nullptr;
+  }
+ private:
+  CefRefPtr<CefBrowser> browser_;
+  IMPLEMENT_REFCOUNTING(CloseTask);
+};
+
+class ProbeClient final : public CefClient, public CefRenderHandler,
+    public CefAudioHandler, public CefLifeSpanHandler, public CefLoadHandler {
+ public:
+  explicit ProbeClient(std::shared_ptr<Stats> stats, bool media)
+      : stats_(std::move(stats)), media_(media) {}
+  CefRefPtr<CefRenderHandler> GetRenderHandler() override { return this; }
+  CefRefPtr<CefAudioHandler> GetAudioHandler() override { return this; }
+  CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
+  CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
+  void GetViewRect(CefRefPtr<CefBrowser>, CefRect& r) override {
+    r = CefRect(0,0,kWidth,kHeight);
+  }
+  void OnPaint(CefRefPtr<CefBrowser>, PaintElementType type, const RectList&,
+      const void* buffer, int w, int h) override {
+    if (type != PET_VIEW || !buffer || w<=0 || h<=0) return;
+    // Sparse signature of the actual BGRA pixels; no frame is retained.
+    const auto* bytes=static_cast<const uint8_t*>(buffer);
+    uint64_t hash=14695981039346656037ULL;
+    for (int y=0; y<h; y+=16) for (int x=0; x<w; x+=16) {
+      size_t offset=(size_t(y)*size_t(w)+size_t(x))*4;
+      for (size_t i=0;i<4;++i) { hash^=bytes[offset+i]; hash*=1099511628211ULL; }
+    }
+    auto now=Clock::now();
+    std::lock_guard<std::mutex> l(stats_->mutex);
+    auto& s=*stats_;
+    if (s.paints && hash!=s.last_hash) ++s.changed;
+    if (s.paints) s.max_paint_gap_ms=std::max(s.max_paint_gap_ms,
+      std::chrono::duration<double,std::milli>(now-s.last_paint).count());
+    ++s.paints; s.last_hash=hash; s.last_paint=now; s.width=w; s.height=h;
+  }
+  // Return true only in the explicitly requested local probe process.
+  // CEF captures PCM and mutes its normal audio output.
+  bool GetAudioParameters(CefRefPtr<CefBrowser>, CefAudioParameters&) override {
+    return true;
+  }
+  void OnAudioStreamStarted(CefRefPtr<CefBrowser>, const CefAudioParameters& p,
+      int channels) override {
+    std::lock_guard<std::mutex> l(stats_->mutex);
+    auto& s=*stats_; ++s.audio_starts; s.sample_rate=p.sample_rate;
+    s.channels=channels; s.have_pts=false; s.previous_frames=0;
+  }
+  void OnAudioStreamPacket(CefRefPtr<CefBrowser>, const float** data,
+      int frames, int64_t pts) override {
+    if (!data || frames<=0) return;
+    std::lock_guard<std::mutex> l(stats_->mutex);
+    auto& s=*stats_;
+    if (!s.audio_packets) s.first_pts=pts;
+    if (s.have_pts) {
+      if (pts<s.last_pts) ++s.pts_reversals;
+      if (s.sample_rate>0) s.max_pts_step_error_ms=std::max(s.max_pts_step_error_ms,
+        std::abs(double(pts-s.last_pts)-1000.0*s.previous_frames/s.sample_rate));
+    }
+    s.last_pts=pts; s.have_pts=true; s.previous_frames=frames;
+    ++s.audio_packets; s.audio_frames+=frames;
+    for (int c=0;c<s.channels && c<32;++c) if(data[c])
+      for (int i=0;i<frames;++i) if(std::isfinite(data[c][i]))
+        s.peak=std::max(s.peak,std::abs(double(data[c][i])));
+  }
+  void OnAudioStreamStopped(CefRefPtr<CefBrowser>) override {
+    std::lock_guard<std::mutex> l(stats_->mutex);
+    ++stats_->audio_stops; stats_->have_pts=false;
+  }
+  void OnAudioStreamError(CefRefPtr<CefBrowser>, const CefString&) override {
+    std::lock_guard<std::mutex> l(stats_->mutex); ++stats_->audio_errors;
+  }
+  void OnAfterCreated(CefRefPtr<CefBrowser> browser) override {
+    if (!CefPostDelayedTask(TID_UI,new CloseTask(browser),kDurationMs))
+      browser->GetHost()->CloseBrowser(true);
+  }
+  void OnLoadEnd(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, int) override {
+    if (!frame->IsMain()) return;
+    { std::lock_guard<std::mutex> l(stats_->mutex); stats_->loaded=true; }
+    // Explicit user-selected file only. Do not override autoplay policy;
+    // if playback is denied, the report will show no audio packets.
+    if (media_) frame->ExecuteJavaScript(
+      "const v=document.querySelector('video');if(v)v.play().catch(()=>{});",
+      frame->GetURL(),0);
+  }
+  void OnLoadError(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame,
+      ErrorCode, const CefString&, const CefString&) override {
+    if (frame->IsMain()) { std::lock_guard<std::mutex> l(stats_->mutex); ++stats_->load_errors; }
+  }
+  void OnBeforeClose(CefRefPtr<CefBrowser>) override { CefQuitMessageLoop(); }
+ private:
+  std::shared_ptr<Stats> stats_;
+  bool media_;
+  IMPLEMENT_REFCOUNTING(ProbeClient);
+};
+
+class ProbeApp final : public CefApp, public CefBrowserProcessHandler {
+ public:
+  ProbeApp(std::shared_ptr<Stats> stats, std::string url, bool media)
+    : stats_(std::move(stats)),url_(std::move(url)),media_(media) {}
+  CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler() override { return this; }
+  void OnContextInitialized() override {
+    CefWindowInfo window;
+    window.SetAsWindowless(0);
+    CefBrowserSettings settings;
+    settings.windowless_frame_rate=30;
+    if (!media_) url_="data:text/html;base64,"+CefBase64Encode(kFixture,sizeof(kFixture)-1).ToString();
+    if (!CefBrowserHost::CreateBrowser(window,new ProbeClient(stats_,media_),
+          url_,settings,nullptr,nullptr)) {
+      { std::lock_guard<std::mutex> l(stats_->mutex); stats_->create_failed=true; }
+      CefQuitMessageLoop();
+    }
+  }
+ private:
+  std::shared_ptr<Stats> stats_;
+  std::string url_;
+  bool media_;
+  IMPLEMENT_REFCOUNTING(ProbeApp);
+};
+
+// Encode a local Linux path for a file URL without accepting arbitrary URLs.
+std::string file_url(const std::filesystem::path& p) {
+  const char* hex="0123456789ABCDEF";
+  std::string url="file://";
+  for (unsigned char c: p.string()) {
+    if ((c>='A'&&c<='Z')||(c>='a'&&c<='z')||(c>='0'&&c<='9')||
+        c=='/'||c=='-'||c=='_'||c=='.'||c=='~') url+=char(c);
+    else { url+='%'; url+=hex[c>>4]; url+=hex[c&15]; }
+  }
+  return url;
+}
+} // namespace
+
+NO_STACK_PROTECTOR
+int main(int argc,char* argv[]) {
+  CefMainArgs args(argc,argv);
+  int subprocess=CefExecuteProcess(args,nullptr,nullptr);
+  if (subprocess>=0) return subprocess;
+  if (geteuid()==0) {
+    std::fprintf(stderr,"Run as a regular user with the Chromium sandbox enabled.\n");
+    return 2;
+  }
+  bool media=false;
+  std::string url;
+  if (argc==2 && std::string(argv[1]).starts_with("--media=")) {
+    std::error_code ec;
+    auto p=std::filesystem::canonical(std::string(argv[1]).substr(8),ec);
+    if (ec || p.extension()!=".webm" || !std::filesystem::is_regular_file(p,ec) || ec) {
+      std::fprintf(stderr,"Select an existing local .webm file you are authorized to play.\n");
+      return 2;
+    }
+    url=file_url(p); media=true;
+  } else if (argc!=1) {
+    std::fprintf(stderr,"Usage: bst_cef_probe [--media=/absolute/local.webm]\n");
+    return 2;
+  }
+  CefSettings settings;
+  settings.windowless_rendering_enabled=true;
+  settings.no_sandbox=false;
+  settings.command_line_args_disabled=true;
+  auto stats=std::make_shared<Stats>();
+  CefRefPtr<ProbeApp> app=new ProbeApp(stats,std::move(url),media);
+  if (!CefInitialize(args,settings,app,nullptr)) {
+    std::fprintf(stderr,"CEF initialization did not complete.\n");
+    return 2;
+  }
+  CefRunMessageLoop();
+  CefShutdown();
+  stats->report();
+  const bool visual_ok=stats->loaded && !stats->create_failed && !stats->load_errors &&
+    stats->paints>1 && stats->changed>0 && stats->width==kWidth && stats->height==kHeight;
+  const bool audio_ok=!media || (stats->audio_packets>0 && stats->audio_errors==0);
+  std::printf("callback_gate=%s (not an A/V sync or encoding test)\n",
+      visual_ok && audio_ok ? "PASS":"FAIL");
+  return visual_ok && audio_ok ? 0:1;
+}
