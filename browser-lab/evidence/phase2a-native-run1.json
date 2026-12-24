@@ -1,0 +1,90 @@
+{
+  "scope": "offline local CEF callback integration; not a live broadcast",
+  "capture_timeline": {
+    "raw_pictures": 322,
+    "raw_pcm_packets": 610,
+    "input_sample_rate": 44100,
+    "pcm_frames": 624640,
+    "output_video_frames": 431,
+    "clock_start_us": 227611,
+    "estimated_audio_anchor_us": 397665,
+    "receipt_offset_spread_ms": 1.061,
+    "repeated_frames": 114,
+    "pre_picture_blank_frames": 0,
+    "audio_lead_silence_ms": 170.045,
+    "audio_tail_silence_ms": 32.449,
+    "note": "Audio offset estimate from callback receipt and PTS; no source marker used to align the output."
+  },
+  "tracks": {
+    "packet_counts": {
+      "video": 431,
+      "audio": 719
+    },
+    "end_times_s": {
+      "video": 14.366,
+      "audio": 14.373999999999999
+    },
+    "complete_decode": true
+  },
+  "markers": {
+    "markers": [
+      {
+        "source_video_s": 1.3,
+        "source_audio_peak_s": 1.315,
+        "output_video_s": 1.4,
+        "output_audio_peak_s": 1.625,
+        "relative_skew_ms": 210
+      },
+      {
+        "source_video_s": 3.8,
+        "source_audio_peak_s": 3.855,
+        "output_video_s": 3.867,
+        "output_audio_peak_s": 3.525,
+        "relative_skew_ms": -397
+      },
+      {
+        "source_video_s": 5.3,
+        "source_audio_peak_s": 5.355,
+        "output_video_s": 5.4,
+        "output_audio_peak_s": 5.495,
+        "relative_skew_ms": 40
+      },
+      {
+        "source_video_s": 7.3,
+        "source_audio_peak_s": 7.485,
+        "output_video_s": 7.4,
+        "output_audio_peak_s": 7.465,
+        "relative_skew_ms": -120
+      },
+      {
+        "source_video_s": 9.8,
+        "source_audio_peak_s": 9.855,
+        "output_video_s": 9.9,
+        "output_audio_peak_s": 9.525,
+        "relative_skew_ms": -430
+      },
+      {
+        "source_video_s": 11.3,
+        "source_audio_peak_s": 11.365,
+        "output_video_s": 11.4,
+        "output_audio_peak_s": 11.505,
+        "relative_skew_ms": 40
+      }
+    ],
+    "max_absolute_skew_ms": 430,
+    "drift_spread_ms": 640,
+    "passed": false,
+    "limits_ms": {
+      "max_absolute_skew": 180,
+      "drift_spread": 150
+    },
+    "note": "Coarse audible peak and visible flash check, not frame-exact lip sync; markers after 1 s only."
+  },
+  "passed": false,
+  "run_id": 51617067906,
+  "job_id": 159543331557,
+  "artifact_id": 17781730279,
+  "artifact_url": "https://github.com/Jim-dc95811/Browser-Share-Tool/actions/runs/51617067906/artifacts/17781730279",
+  "result": "Native capture and complete WebM decode passed; coarse marker gate failed; no proof of live transmission or lip sync.",
+  "next": "Use waveform matching against the source to determine whether outlying marker estimates reflect distinct transients rather than timing drift; retain run failure until independent verification."
+}
