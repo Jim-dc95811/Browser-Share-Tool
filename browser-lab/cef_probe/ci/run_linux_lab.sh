@@ -126,4 +126,15 @@ mkdir -m 700 "$export_dir"
 result=0
 python3 "$probe/ci/integrate_capture.py" integrate "$work/native-capture" "$work/markers.webm" "$export_dir/integration.webm" || result=$?
 echo "::endgroup::"
+if [[ "$result" -ne 0 ]]; then exit "$result"; fi
+
+echo "::group::Phase 2B bounded native callback to live WebM"
+result=0
+timeout --kill-after=5s 90s xvfb-run -a -s '-screen 0 1280x720x24' \
+  python3 "$probe/ci/live_capture.py" --native "$bin" \
+  --source "$work/markers.webm" --output "$export_dir/live" || result=$?
+if [[ -f "$export_dir/live/producer.log" ]]; then cat "$export_dir/live/producer.log"; fi
+if [[ -f "$export_dir/live/encoder.log" ]]; then cat "$export_dir/live/encoder.log"; fi
+echo "live_encode_exit=$result"
+echo "::endgroup::"
 exit "$result"

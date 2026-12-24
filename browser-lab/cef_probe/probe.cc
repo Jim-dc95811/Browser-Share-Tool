@@ -8,6 +8,7 @@
 #include "include/cef_version.h"
 #include <algorithm>
 #include <chrono>
+#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -18,6 +19,7 @@
 #include <unistd.h>
 #include <fstream>
 #include <vector>
+#include "live_pipe.h"
 
 namespace {
 constexpr int kWidth = 1280, kHeight = 720, kDurationMs = 18000;
@@ -100,6 +102,7 @@ struct CaptureSpool {
 struct Stats {
   std::mutex mutex;
   CaptureSpool capture;
+  LivePipe live;
   Clock::time_point start = Clock::now(), last_paint{};
   uint64_t paints=0, changed=0, last_hash=0, audio_packets=0, audio_frames=0;
   uint64_t audio_starts=0, audio_stops=0, audio_errors=0, pts_reversals=0;
@@ -177,6 +180,7 @@ class ProbeClient final : public CefClient, public CefRenderHandler,
       std::chrono::duration<double,std::milli>(now-s.last_paint).count());
     ++s.paints; s.last_hash=hash; s.last_paint=now; s.width=w; s.height=h;
     s.capture.paint(std::chrono::duration_cast<std::chrono::microseconds>(now-s.start).count(),buffer,w,h);
+    s.live.paint(std::chrono::duration_cast<std::chrono::microseconds>(now-s.start).count(),buffer,w,h);
   }
   // Return true only in the explicitly requested local probe process.
   // CEF captures PCM and mutes its normal audio output.
@@ -208,6 +212,8 @@ class ProbeClient final : public CefClient, public CefRenderHandler,
     ++s.audio_packets; s.audio_frames+=frames;
     s.capture.audio(std::chrono::duration_cast<std::chrono::microseconds>(now-s.start).count(),
         pts,data,frames,s.sample_rate,s.channels,s.audio_starts);
+    s.live.audio(std::chrono::duration_cast<std::chrono::microseconds>(now-s.start).count(),
+        pts,data,frames,s.sample_rate,s.channels,s.audio_starts);
     for (int c=0;c<s.channels && c<32;++c) if(data[c])
       for (int i=0;i<frames;++i) if(std::isfinite(data[c][i]))
         s.peak=std::max(s.peak,std::abs(double(data[c][i])));
@@ -215,6 +221,7 @@ class ProbeClient final : public CefClient, public CefRenderHandler,
   void OnAudioStreamStopped(CefRefPtr<CefBrowser>) override {
     std::lock_guard<std::mutex> l(stats_->mutex);
     ++stats_->audio_stops; stats_->have_pts=false;
+    stats_->live.stop(std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-stats_->start).count());
     std::fprintf(stderr,"BST_AUDIO_STOP\n");
   }
   void OnAudioStreamError(CefRefPtr<CefBrowser>, const CefString& message) override {
@@ -322,6 +329,7 @@ int main(int argc,char* argv[]) {
   bool media=false;
   std::string url;
   std::filesystem::path capture_dir;
+  int live_fd=-1;
   if ((argc==2||argc==3) && std::string(argv[1]).starts_with("--media=")) {
     std::error_code ec;
     auto p=std::filesystem::canonical(std::string(argv[1]).substr(8),ec);
@@ -331,14 +339,20 @@ int main(int argc,char* argv[]) {
     }
     url=file_url(p); media=true;
     if (argc==3) {
+      if (std::string(argv[2]).starts_with("--live-fd=")) {
+        auto value=std::string(argv[2]).substr(10);
+        auto [end,ec]=std::from_chars(value.data(),value.data()+value.size(),live_fd);
+        if(ec!=std::errc{}||end!=value.data()+value.size()||live_fd<3) return 2;
+      } else {
       if (!std::string(argv[2]).starts_with("--capture=") ||
           std::string(argv[2]).size()<=10) {
         std::fprintf(stderr,"Supply a new private directory with --capture.\n"); return 2;
       }
       capture_dir=std::string(argv[2]).substr(10);
+      }
     }
   } else if (argc!=1) {
-    std::fprintf(stderr,"Usage: bst_cef_probe [--media=/absolute/local.webm [--capture=/new/private-dir]]\n");
+    std::fprintf(stderr,"Usage: bst_cef_probe [--media=/absolute/local.webm [--capture=/new/private-dir|--live-fd=N]]\n");
     return 2;
   }
   CefSettings settings;
@@ -352,6 +366,9 @@ int main(int argc,char* argv[]) {
       std::fprintf(stderr,"Could not create private capture directory.\n"); return 2;
     }
   }
+  if (live_fd>=0 && !stats->live.open(live_fd)) {
+    std::fprintf(stderr,"Invalid live handoff pipe.\n"); return 2;
+  }
   CefRefPtr<ProbeApp> app=new ProbeApp(stats,std::move(url),media);
   if (!CefInitialize(args,settings,app,nullptr)) {
     std::fprintf(stderr,"CEF initialization did not complete.\n");
@@ -360,6 +377,7 @@ int main(int argc,char* argv[]) {
   CefRunMessageLoop();
   CefShutdown();
   stats->capture.close();
+  stats->live.close();
   stats->report();
   const bool capture_ok=capture_dir.empty() || (!stats->capture.failed &&
     stats->capture.picture_count==stats->paints && stats->capture.packet_count==stats->audio_packets &&
@@ -368,6 +386,10 @@ int main(int argc,char* argv[]) {
     std::printf("capture_gate=%s raw_pictures=%llu pcm_packets=%llu\n",
       capture_ok?"PASS":"FAIL",(unsigned long long)stats->capture.picture_count,
       (unsigned long long)stats->capture.packet_count);
+  const bool live_ok=live_fd<0 || (!stats->live.failed && stats->live.pictures==stats->paints &&
+      stats->live.packets==stats->audio_packets && stats->live.pictures>1 && stats->live.packets>0);
+  if (live_fd>=0) std::printf("live_handoff_gate=%s peak_queue_bytes=%zu pictures=%llu packets=%llu\n",
+      live_ok?"PASS":"FAIL",stats->live.peak_bytes,(unsigned long long)stats->live.pictures,(unsigned long long)stats->live.packets);
   const bool visual_ok=stats->loaded && !stats->create_failed && !stats->load_errors &&
     stats->paints>1 && stats->changed>0 && stats->width==kWidth && stats->height==kHeight;
   // A direct-media navigation abort alone is not a pass: we require
@@ -380,6 +402,6 @@ int main(int argc,char* argv[]) {
     stats->sample_rate>0 && stats->channels>0 && stats->peak>0.0 &&
     stats->audio_errors==0 && stats->pts_reversals==0);
   std::printf("callback_gate=%s (not an A/V sync or encoding test)\n",
-      visual_ok && audio_ok && capture_ok ? "PASS":"FAIL");
-  return visual_ok && audio_ok && capture_ok ? 0:1;
+      visual_ok && audio_ok && capture_ok && live_ok ? "PASS":"FAIL");
+  return visual_ok && audio_ok && capture_ok && live_ok ? 0:1;
 }

@@ -1,0 +1,9 @@
+# Phase 2B: bounded live encode gate (research only)
+
+This increment retains Phase 2A's offline regression and adds a separate finite native test with the same original local sound-and-picture marker fixture. The browser branch is isolated from the V6.3 distribution. No network service or browser capture permission changes are included.
+
+Native CEF sends actual BGRA renders and stereo PCM via a private inherited pipe. A bounded worker queue avoids blocking the CEF callback on the encoder. The Python harness supplies a fixed 30 fps timeline with the last actual paint, a first-packet monotonic clock anchor and contiguous 44.1 kHz source samples. Only leading and trailing silence are allowed. FFmpeg produces VP8/Opus WebM through stdout while the native process still runs. The test checks bounded backlog, PCM continuity, complete decode, track end times and all six independently correlated timing landmarks. It requires sustained encoded output during capture, not only a WebM header. The console logs and test report are retained even if a gate fails.
+
+The local mock replay control uses 15 fps paint events and 30 fps output; the earlier full-rate local stress control exposed a throughput limitation. Native code compiled with the SDK headers under no-exceptions/no-RTTI and warning-as-error flags. The Linux runner will determine whether native CEF and the live encoder can meet the timing and queue gates. Neither trial proves indefinite runtime, browser support of the resulting live stream, V6.3 relay integration, Windows packaging or group synchronization. The first audio clock anchor is provisional and a fixed fixture duration is used; the queue budgets are experimental, not production sizing.
+
+Run only against the supplied local nonmusical fixture or authorized source. Do not disable the Chromium sandbox. The CI workflow builds the exact CEF SDK and runs both offline and live gates on the browser branch only.
