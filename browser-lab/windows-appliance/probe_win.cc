@@ -11,6 +11,9 @@
 #include "include/cef_app.h"
 #include "include/cef_sandbox_win.h"
 #include "include/cef_client.h"
+#include "include/cef_permission_handler.h"
+#include "include/cef_request_handler.h"
+#include "include/cef_command_line.h"
 #include "include/cef_parser.h"
 #include "include/cef_task.h"
 #include "include/base/cef_compiler_specific.h"
@@ -33,6 +36,7 @@
 namespace {
 constexpr int kWidth = 1280, kHeight = 720;
 int64_t kDurationMs = 18000;
+bool kCamera = false, kFakeCamera = false;
 using Clock = std::chrono::steady_clock;
 const char kFixture[] = R"HTML(<!doctype html><meta charset="utf-8">
 <title>BST native callback test</title><style>
@@ -65,6 +69,8 @@ struct Stats {
   uint64_t audio_starts=0, audio_stops=0, audio_errors=0, pts_reversals=0;
   int width=0, height=0, sample_rate=0, channels=0, load_errors=0, local_media_aborts=0;
   bool media_play_resolved=false, media_ended=false, media_failed=false;
+  bool camera_ready=false, camera_stopped=false, camera_failed=false;
+  uint64_t camera_grants=0, camera_denials=0;
   int64_t first_pts=0, last_pts=0;
   double max_paint_gap_ms=0, max_pts_step_error_ms=0, peak=0;
   int previous_frames=0;
@@ -89,6 +95,9 @@ struct Stats {
       (unsigned long long)audio_packets,(unsigned long long)audio_frames,
       sample_rate,channels,peak,(unsigned long long)audio_errors,
       (long long)first_pts,(long long)last_pts,(unsigned long long)pts_reversals,max_pts_step_error_ms);
+    if(kCamera) std::printf("camera_ready=%d camera_stopped=%d camera_failed=%d camera_grants=%llu camera_denials=%llu fake_devices=%d\n",
+      int(camera_ready),int(camera_stopped),int(camera_failed),(unsigned long long)camera_grants,
+      (unsigned long long)camera_denials,int(kFakeCamera));
     std::fflush(stdout);
   }
 };
@@ -107,7 +116,7 @@ class CloseTask final : public CefTask {
 
 class ProbeClient final : public CefClient, public CefRenderHandler,
     public CefAudioHandler, public CefLifeSpanHandler, public CefLoadHandler,
-    public CefDisplayHandler {
+    public CefDisplayHandler, public CefPermissionHandler, public CefRequestHandler {
  public:
   explicit ProbeClient(std::shared_ptr<Stats> stats, bool media, std::string source_url)
       : stats_(std::move(stats)), media_(media), source_url_(std::move(source_url)) {}
@@ -116,6 +125,32 @@ class ProbeClient final : public CefClient, public CefRenderHandler,
   CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
   CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
   CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
+  CefRefPtr<CefPermissionHandler> GetPermissionHandler() override { return this; }
+  CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
+  bool OnBeforeBrowse(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame,
+      CefRefPtr<CefRequest> request, bool, bool) override {
+    // Camera beta is restricted to its single, private loopback source page.
+    return kCamera && (!frame->IsMain() || request->GetURL().ToString()!=source_url_);
+  }
+  bool OnRequestMediaAccessPermission(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame,
+      const CefString& origin, uint32_t requested,
+      CefRefPtr<CefMediaAccessCallback> callback) override {
+    const uint32_t permitted=CEF_MEDIA_PERMISSION_DEVICE_AUDIO_CAPTURE |
+      CEF_MEDIA_PERMISSION_DEVICE_VIDEO_CAPTURE;
+    const auto source_origin=source_url_.substr(0,source_url_.find('/',7));
+    const auto req_origin=origin.ToString();
+    const bool allow=kCamera && frame && frame->IsMain() &&
+      frame->GetURL().ToString()==source_url_ &&
+      (req_origin==source_origin || req_origin==source_origin+"/") &&
+      requested!=0 && (requested & ~permitted)==0;
+    {
+      std::lock_guard<std::mutex> l(stats_->mutex);
+      if(allow) ++stats_->camera_grants; else ++stats_->camera_denials;
+    }
+    std::fprintf(stderr,"BST_CAMERA_PERMISSION %s flags=%u\n",allow?"GRANTED":"DENIED",requested);
+    if(allow) callback->Continue(requested); else callback->Cancel();
+    return true;
+  }
   void GetViewRect(CefRefPtr<CefBrowser>, CefRect& r) override {
     r = CefRect(0,0,kWidth,kHeight);
   }
@@ -215,6 +250,15 @@ for(const e of ['playing','ended','pause','error'])v.addEventListener(e,()=>stat
   }
   bool OnConsoleMessage(CefRefPtr<CefBrowser>, cef_log_severity_t, const CefString& message,
       const CefString&, int) override {
+    if (kCamera && message.ToString().starts_with("BST_CAMERA_")) {
+      const auto msg=message.ToString();
+      std::fprintf(stderr,"%s\n",msg.c_str());
+      std::lock_guard<std::mutex> l(stats_->mutex);
+      if(msg.starts_with("BST_CAMERA_READY ")) stats_->camera_ready=true;
+      if(msg=="BST_CAMERA_STOPPED") stats_->camera_stopped=true;
+      if(msg.starts_with("BST_CAMERA_FAILED ")) stats_->camera_failed=true;
+      return true;
+    }
     if (media_ && message.ToString().starts_with("BST_MEDIA_")) {
       const auto msg=message.ToString();
       std::fprintf(stderr,"%s\n",msg.c_str());
@@ -240,12 +284,20 @@ class ProbeApp final : public CefApp, public CefBrowserProcessHandler {
   ProbeApp(std::shared_ptr<Stats> stats, std::string url, bool media)
     : stats_(std::move(stats)),url_(std::move(url)),media_(media) {}
   CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler() override { return this; }
+  void OnBeforeCommandLineProcessing(const CefString& process_type, CefRefPtr<CefCommandLine> command_line) override {
+    if (process_type.empty() && kCamera) {
+      // The console explicitly authorizes capture before this one-purpose
+      // loopback page loads. No global media permission switch is enabled.
+      command_line->AppendSwitchWithValue("autoplay-policy","no-user-gesture-required");
+      if(kFakeCamera) command_line->AppendSwitch("use-fake-device-for-media-stream");
+    }
+  }
   void OnContextInitialized() override {
     CefWindowInfo window;
     window.SetAsWindowless(0);
     CefBrowserSettings settings;
     settings.windowless_frame_rate=30;
-    if (!media_) url_="data:text/html;base64,"+CefBase64Encode(kFixture,sizeof(kFixture)-1).ToString();
+    if (!media_ && !kCamera) url_="data:text/html;base64,"+CefBase64Encode(kFixture,sizeof(kFixture)-1).ToString();
     if (!CefBrowserHost::CreateBrowser(window,new ProbeClient(stats_,media_,url_),
           url_,settings,nullptr,nullptr)) {
       { std::lock_guard<std::mutex> l(stats_->mutex); stats_->create_failed=true; }
@@ -280,7 +332,9 @@ CEF_BOOTSTRAP_EXPORT int RunConsoleMain(int argc,char* argv[],void* sandbox_info
   if(!sandbox_info){std::fprintf(stderr,"Sandbox required.\n");return 2;}
   if(argc!=5){std::fprintf(stderr,"Use the provided local burn-in launcher.\n");return 2;}
   std::string media=argv[1],portarg=argv[2],nonce=argv[3],durationarg=argv[4];
-  if(!media.starts_with("--media=")||!portarg.starts_with("--port=")||
+  kFakeCamera=media.starts_with("--camera-test=");
+  kCamera=kFakeCamera||media.starts_with("--camera=");
+  if((!kCamera&&!media.starts_with("--media="))||!portarg.starts_with("--port=")||
      !nonce.starts_with("--nonce=")||!durationarg.starts_with("--duration-ms="))return 2;
   int port=0;
   auto pv=portarg.substr(7),dv=durationarg.substr(14);
@@ -289,10 +343,19 @@ CEF_BOOTSTRAP_EXPORT int RunConsoleMain(int argc,char* argv[],void* sandbox_info
   if(pec!=std::errc{}||pe!=pv.data()+pv.size()||port<1024||port>65535||
      dec!=std::errc{}||de!=dv.data()+dv.size()||kDurationMs<18000||kDurationMs>3607000)return 2;
   std::error_code ec;
-  auto p=std::filesystem::canonical(std::filesystem::u8path(media.substr(8)),ec);
-  if(ec||p.extension()!=L".webm"||!std::filesystem::is_regular_file(p,ec)||ec) return 2;
-  auto url=file_url(p);
   if(nonce.size()!=40||nonce.substr(8).find_first_not_of("0123456789abcdef")!=std::string::npos)return 2;
+  std::string url;
+  if(kCamera) {
+    auto cp=media.substr(kFakeCamera?14:9);
+    int camera_port=0;
+    auto [ptr,err]=std::from_chars(cp.data(),cp.data()+cp.size(),camera_port);
+    if(err!=std::errc{}||ptr!=cp.data()+cp.size()||camera_port<1024||camera_port>65535)return 2;
+    url="http://127.0.0.1:"+std::to_string(camera_port)+"/"+nonce.substr(8);
+  } else {
+    auto p=std::filesystem::canonical(std::filesystem::u8path(media.substr(8)),ec);
+    if(ec||p.extension()!=L".webm"||!std::filesystem::is_regular_file(p,ec)||ec) return 2;
+    url=file_url(p);
+  }
   CefSettings settings;
   settings.windowless_rendering_enabled=true;
   settings.no_sandbox=false;
@@ -301,7 +364,7 @@ CEF_BOOTSTRAP_EXPORT int RunConsoleMain(int argc,char* argv[],void* sandbox_info
   CefString(&settings.root_cache_path)=cache.wstring();
   auto stats=std::make_shared<Stats>();
   if(!stats->live.open(port,nonce.substr(8))) {std::fprintf(stderr,"Local handoff failed.\n");return 2;}
-  CefRefPtr<ProbeApp> app=new ProbeApp(stats,std::move(url),true);
+  CefRefPtr<ProbeApp> app=new ProbeApp(stats,std::move(url),!kCamera);
   if(!CefInitialize(args,settings,app,sandbox_info))return 2;
   CefRunMessageLoop();
   CefShutdown();
@@ -310,12 +373,15 @@ CEF_BOOTSTRAP_EXPORT int RunConsoleMain(int argc,char* argv[],void* sandbox_info
       stats->live.packets==stats->audio_packets && stats->live.pictures>1 && stats->live.packets>0;
   const bool visual_ok=stats->loaded&&!stats->create_failed&&!stats->load_errors&&
       stats->paints>1&&stats->changed>0&&stats->width==kWidth&&stats->height==kHeight;
-  const bool audio_ok=stats->local_media_aborts<=1&&stats->media_play_resolved&&stats->media_ended&&
-      !stats->media_failed&&stats->audio_starts==1&&stats->audio_stops==1&&stats->audio_packets>0&&
+  const bool source_ok=kCamera ? (stats->camera_ready&&stats->camera_stopped&&
+      !stats->camera_failed&&stats->camera_grants>0&&stats->camera_denials==0) :
+      (stats->local_media_aborts<=1&&stats->media_play_resolved&&stats->media_ended&&!stats->media_failed);
+  const bool audio_ok=source_ok&&stats->audio_starts==1&&stats->audio_stops==1&&stats->audio_packets>0&&
       stats->audio_frames>=static_cast<uint64_t>(stats->sample_rate)&&stats->sample_rate==44100&&
-      stats->channels==2&&stats->peak>0.0&&stats->audio_errors==0&&stats->pts_reversals==0;
+      stats->channels==2&&((kCamera&&!kFakeCamera)||stats->peak>0.0)&&stats->audio_errors==0&&stats->pts_reversals==0;
   std::printf("windows_native_gate=%s peak_queue_bytes=%zu pictures=%llu packets=%llu\n",
       live_ok&&visual_ok&&audio_ok?"PASS":"FAIL",stats->live.peak_bytes,(unsigned long long)stats->live.pictures,(unsigned long long)stats->live.packets);
   std::filesystem::remove_all(cache,ec);
   return live_ok&&visual_ok&&audio_ok?0:1;
 }
+

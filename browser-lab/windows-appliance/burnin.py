@@ -21,6 +21,7 @@ import time
 
 from integrate_capture import FRAME_BYTES, WIDTH, HEIGHT, FPS, require, verify_tracks, check_markers
 from webm_mse import WebMOrder
+from camera_source import start_source
 
 HEADER = struct.Struct("<qqIIII")
 RATE = 44100
@@ -232,20 +233,34 @@ def source_duration(source):
 
 def run(args):
     global DURATION, COUNT
-    source=args.source.resolve()
-    require(source.is_file() and source.suffix.lower()==".webm","Choose an existing local WebM")
+    camera=bool(args.camera_seconds)
+    require(camera != bool(args.source),"Choose exactly one source: local file or camera")
+    require(not args.fake_camera or (camera and args.smoke),"Fake devices are reserved for the automated camera test")
+    require(not (camera and args.smoke and not args.fake_camera),"Do not save real camera or microphone output")
     video_queue_args,audio_queue_args=encoder_input_queue_options()
-    duration,duration_method=source_duration(source)
-    require(11.9<=duration<=3600,"Local source must be 12 seconds to 1 hour")
-    print(f"Source duration {duration:.3f}s ({duration_method})",flush=True)
-    DURATION=math.ceil((duration+5.48)*FPS)/FPS
+    if camera:
+        require(20<=args.camera_seconds<=600,"Camera beta test duration must be 20 to 600 seconds")
+        source=None
+        duration=args.camera_seconds
+        duration_method="scheduled live camera test"
+        # Native browser has a bounded window to start and stop the camera.
+        # Extra output time drains all PCM and the receiver delay.
+        DURATION=math.ceil((duration+12)*FPS)/FPS
+        print(f"Camera and microphone test: {duration}s of live source; {'simulated devices' if args.fake_camera else 'physical default devices'}",flush=True)
+    else:
+        source=args.source.resolve()
+        require(source.is_file() and source.suffix.lower()==".webm","Choose an existing local WebM")
+        duration,duration_method=source_duration(source)
+        require(11.9<=duration<=3600,"Local source must be 12 seconds to 1 hour")
+        print(f"Source duration {duration:.3f}s ({duration_method})",flush=True)
+        DURATION=math.ceil((duration+5.48)*FPS)/FPS
     COUNT=round(DURATION*FPS)
     out=args.output.resolve();out.mkdir(parents=True,exist_ok=False)
     native_log=(out/"producer.log").open("wb")
     encoder_log=(out/"encoder.log").open("wb")
     handoff,vl,al=listen(),listen(),listen()
     nonce=secrets.token_hex(16)
-    state=viewer=None
+    state=viewer=camera_server=None
     producer=enc=None
     errors=[]
     total=live_bytes=0
@@ -258,14 +273,22 @@ def run(args):
             sys.path.insert(0,str(args.v63.resolve()))
             from server import State,Server
             state=State()
-            state.start({"sid":"appliance-"+nonce,"mime":"video/webm;codecs=vp8,opus","quality":"Native appliance 720p30"})
+            state.start({"sid":"appliance-"+nonce,"mime":"video/webm;codecs=vp8,opus","quality":"Native camera 720p30" if camera else "Native appliance 720p30"})
             state.configure({"mode":"synchronized","delay":10,"resync":False})
             # Only this read-only viewer socket is exposed, to the explicit IP.
             viewer=Server((args.viewer_host,args.viewer_port),state,False)
             threading.Thread(target=viewer.serve_forever,daemon=True).start()
             print(f"VIEWER http://{args.viewer_host}:{viewer.server_port}/",flush=True)
-        cmd=[str(args.native.resolve()),"--media="+str(source),"--port="+str(handoff.getsockname()[1]),
-             "--nonce="+nonce,"--duration-ms="+str(max(18000,math.ceil((duration+7)*1000)))]
+        if camera:
+            camera_server=start_source(nonce,duration)
+            mode="--camera-test=" if args.fake_camera else "--camera="
+            source_arg=mode+str(camera_server.server_port)
+            native_ms=(duration+8)*1000
+        else:
+            source_arg="--media="+str(source)
+            native_ms=max(18000,math.ceil((duration+7)*1000))
+        cmd=[str(args.native.resolve()),source_arg,"--port="+str(handoff.getsockname()[1]),
+             "--nonce="+nonce,"--duration-ms="+str(native_ms)]
         producer=subprocess.Popen(cmd,stdout=native_log,stderr=subprocess.STDOUT,cwd=args.native.resolve().parent)
         enc=subprocess.Popen(["ffmpeg","-hide_banner","-nostdin","-v","error","-filter_threads","2",
           *video_queue_args,"-probesize","32","-analyzeduration","0","-f","rawvideo",
@@ -329,7 +352,9 @@ def run(args):
         for t in threads:t.join(timeout=5)
         require(not any(t.is_alive() for t in threads) and not errors and not inbox.error,str(errors)+" "+str(inbox.error))
         require(first_media is not None and last_media-first_media>=5 and live_bytes>=65536,"No sustained encoded output during capture")
-        result={"scope":"Windows native local file broadcast burn-in","duration_s":DURATION,"source_duration_s":round(duration,3),"source_duration_method":duration_method,
+        if camera:
+            require(inbox.samples/RATE>=duration-2,"Camera microphone capture stopped earlier than requested")
+        result={"scope":"Windows native camera/microphone broadcast beta" if camera else "Windows native local file broadcast burn-in","fake_camera":args.fake_camera,"duration_s":DURATION,"source_duration_s":round(duration,3),"source_duration_method":duration_method,
             "live_bytes":live_bytes,"total_bytes":total,"seconds_of_live_output":round(last_media-first_media,3),
             "pictures":inbox.pictures,"pcm_packets":inbox.packets,"pcm_samples":inbox.samples,
             "max_scheduler_lateness_ms":round(max_lateness*1000,2),"peak_queued_video_frames":inbox.max_video,
@@ -337,8 +362,9 @@ def run(args):
             "webm_order":webm_order.report(),"passed":True}
         if args.smoke:
             result["tracks"]=verify_tracks(out/"live.webm",COUNT)
-            result["markers"]=check_markers(source,out/"live.webm")
-            result["passed"]=result["markers"]["passed"]
+            if not camera:
+                result["markers"]=check_markers(source,out/"live.webm")
+                result["passed"]=result["markers"]["passed"]
         if state:
             with state.lock:
                 state.session.finished=True;state.session.finished_at=time.monotonic()
@@ -354,11 +380,14 @@ def run(args):
             if proc is not None and proc.poll() is None:proc.kill();proc.wait()
         for listener in (handoff,vl,al):listener.close()
         if viewer:viewer.shutdown();viewer.server_close()
+        if camera_server:camera_server.shutdown();camera_server.server_close()
         native_log.close();encoder_log.close()
 
 if __name__=="__main__":
     p=argparse.ArgumentParser()
-    p.add_argument("--source",required=True,type=Path)
+    p.add_argument("--source",type=Path)
+    p.add_argument("--camera-seconds",type=int,default=0)
+    p.add_argument("--fake-camera",action="store_true")
     p.add_argument("--output",required=True,type=Path)
     p.add_argument("--native",type=Path,required=True)
     p.add_argument("--v63",type=Path)
@@ -366,4 +395,5 @@ if __name__=="__main__":
     p.add_argument("--viewer-port",type=int,default=8834)
     p.add_argument("--smoke",action="store_true")
     run(p.parse_args())
+
 
