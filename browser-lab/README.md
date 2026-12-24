@@ -185,4 +185,18 @@ Use the supported bootstrap and matching Windows SDK rather than assuming the
 Linux executable or old Windows standalone sample is sufficient. Do not remove
 the sandbox or normal browser permission controls to simplify packaging.
 
+## Independent timing model (preliminary Phase 2 groundwork)
+
+[`timeline_model.py`](timeline_model.py) and [`test_timeline_model.py`](test_timeline_model.py)
+provide a pure timing reference while Phase 1 runtime tests proceed. Run
+`python -m unittest -v test_timeline_model` inside `browser-lab/`. Nine tests
+passed locally, including exact integer-frame deadlines and sample counts at a
+48-hour boundary (5,184,000 frames at 30 fps, 8,294,400,000 sample frames at
+48 kHz), a fractional frame rate, a five-second still interval, explicit source
+loss/recovery, no future-image use, audio PTS quantization and discontinuity
+reporting. This is mathematical simulation, not a 48-hour CEF run or A/V sync
+measurement. Actual timestamp correlation, real-time queues, encoding and
+playback verification are still outstanding. The observer never repairs or
+synthesizes missing audio.
+
 **Nothing here changes the V6.4 production release.**
