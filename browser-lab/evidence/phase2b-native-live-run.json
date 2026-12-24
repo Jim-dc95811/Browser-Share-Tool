@@ -1,0 +1,121 @@
+{
+  "scope": "native CEF live callback encode",
+  "live_bytes_while_producer_running": 4489593,
+  "total_bytes": 4555728,
+  "seconds_of_sustained_output_during_capture": 15.535,
+  "duration_s": 17.5,
+  "pictures": 296,
+  "pcm_packets": 610,
+  "pcm_samples": 624640,
+  "peak_queued_video_frames": 37,
+  "peak_queued_audio_bytes": 434224,
+  "video_inbox_limit_frames": 84,
+  "audio_inbox_limit_bytes": 1058400,
+  "playout_scheduler_delay_s": 1.2,
+  "max_scheduler_lateness_ms": 0.45,
+  "audio_anchor_ms": 2121.45,
+  "audio_receipt_offset_spread_ms": 2.94,
+  "tracks": {
+    "packet_counts": {
+      "video": 525,
+      "audio": 876
+    },
+    "end_times_s": {
+      "video": 17.5,
+      "audio": 17.514
+    },
+    "complete_decode": true
+  },
+  "markers": {
+    "method": "v2 local audio-envelope template cross-correlation",
+    "markers": [
+      {
+        "source_video_s": 1.3,
+        "output_video_s": 3.333,
+        "source_template_start_s": 1.0025,
+        "output_template_start_s": 3.0725,
+        "relative_skew_ms": 37,
+        "match_score": 0.9429,
+        "distinct_match_margin": 0.7391,
+        "confident": true
+      },
+      {
+        "source_video_s": 3.8,
+        "output_video_s": 5.8,
+        "source_template_start_s": 3.5025,
+        "output_template_start_s": 5.5725,
+        "relative_skew_ms": 70,
+        "match_score": 0.9138,
+        "distinct_match_margin": 0.3103,
+        "confident": true
+      },
+      {
+        "source_video_s": 5.3,
+        "output_video_s": 7.3,
+        "source_template_start_s": 4.9975,
+        "output_template_start_s": 7.0675,
+        "relative_skew_ms": 70,
+        "match_score": 0.9427,
+        "distinct_match_margin": 0.4807,
+        "confident": true
+      },
+      {
+        "source_video_s": 7.3,
+        "output_video_s": 9.3,
+        "source_template_start_s": 7.0025,
+        "output_template_start_s": 9.0725,
+        "relative_skew_ms": 70,
+        "match_score": 0.9316,
+        "distinct_match_margin": 0.7376,
+        "confident": true
+      },
+      {
+        "source_video_s": 9.8,
+        "output_video_s": 11.8,
+        "source_template_start_s": 9.5025,
+        "output_template_start_s": 11.5725,
+        "relative_skew_ms": 70,
+        "match_score": 0.8915,
+        "distinct_match_margin": 0.332,
+        "confident": true
+      },
+      {
+        "source_video_s": 11.3,
+        "output_video_s": 13.3,
+        "source_template_start_s": 11.0025,
+        "output_template_start_s": 13.0725,
+        "relative_skew_ms": 70,
+        "match_score": 0.9365,
+        "distinct_match_margin": 0.5097,
+        "confident": true
+      }
+    ],
+    "max_absolute_skew_ms": 70,
+    "drift_spread_ms": 33,
+    "all_matches_confident": true,
+    "passed": true,
+    "limits_ms": {
+      "max_absolute_skew": 180,
+      "drift_spread": 150
+    },
+    "match_limits": {
+      "min_correlation": 0.72,
+      "min_distinct_margin": 0.045
+    },
+    "note": "Independent time-local shape matching; no correction of output timing; markers after 1 s only."
+  },
+  "passed": true,
+  "run_id": 51626838359,
+  "job_id": 159576116002,
+  "artifacts": [
+    {
+      "id": 17785186345,
+      "name": "bst-native-integration",
+      "size_in_bytes": 8807277,
+      "expired": false
+    }
+  ],
+  "native_handoff_peak_queue_bytes": 3694656,
+  "test_commit": "ed5e7a7ceb029fbd36b9a91ad57bb7dbc14a281c",
+  "limitations": "Finite Linux native fixture; no V6.3 live receiver, real LAN, Windows packaging, or source beyond the local fixture tested. Local replay stress test missed throughput gate; its partial output decoded and was accepted by the V6.3 parser, not a real browser playback test. Startup audio anchor about 2.12 s, 1.2 s scheduler delay. Not a continuous burn-in."
+}
