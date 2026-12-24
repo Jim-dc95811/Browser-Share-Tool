@@ -45,7 +45,8 @@ struct Stats {
   Clock::time_point start = Clock::now(), last_paint{};
   uint64_t paints=0, changed=0, last_hash=0, audio_packets=0, audio_frames=0;
   uint64_t audio_starts=0, audio_stops=0, audio_errors=0, pts_reversals=0;
-  int width=0, height=0, sample_rate=0, channels=0, load_errors=0;
+  int width=0, height=0, sample_rate=0, channels=0, load_errors=0, local_media_aborts=0;
+  bool media_play_resolved=false, media_ended=false, media_failed=false;
   int64_t first_pts=0, last_pts=0;
   double max_paint_gap_ms=0, max_pts_step_error_ms=0, peak=0;
   int previous_frames=0;
@@ -57,12 +58,14 @@ struct Stats {
     std::lock_guard<std::mutex> l(mutex);
     std::printf("\nCEF native callback report\n"
       "cef=%s elapsed_ms=%.1f loaded=%d create_failed=%d load_errors=%d\n"
+      "local_media_aborts=%d media_play_resolved=%d media_ended=%d media_failed=%d\n"
       "view=%dx%d paint_callbacks=%llu changed_signatures=%llu max_paint_gap_ms=%.1f\n"
       "audio_starts=%llu audio_stops=%llu packets=%llu frames=%llu "
       "last_sample_rate=%d last_channels=%d peak=%.6f errors=%llu\n"
       "first_audio_pts_epoch_ms=%lld last_audio_pts_epoch_ms=%lld "
       "within_stream_pts_reversals=%llu max_pts_step_error_ms=%.3f\n",
       CEF_VERSION, elapsed_ms(), int(loaded), int(create_failed), load_errors,
+      local_media_aborts,int(media_play_resolved),int(media_ended),int(media_failed),
       width,height,(unsigned long long)paints,(unsigned long long)changed,max_paint_gap_ms,
       (unsigned long long)audio_starts,(unsigned long long)audio_stops,
       (unsigned long long)audio_packets,(unsigned long long)audio_frames,
@@ -88,8 +91,8 @@ class ProbeClient final : public CefClient, public CefRenderHandler,
     public CefAudioHandler, public CefLifeSpanHandler, public CefLoadHandler,
     public CefDisplayHandler {
  public:
-  explicit ProbeClient(std::shared_ptr<Stats> stats, bool media)
-      : stats_(std::move(stats)), media_(media) {}
+  explicit ProbeClient(std::shared_ptr<Stats> stats, bool media, std::string source_url)
+      : stats_(std::move(stats)), media_(media), source_url_(std::move(source_url)) {}
   CefRefPtr<CefRenderHandler> GetRenderHandler() override { return this; }
   CefRefPtr<CefAudioHandler> GetAudioHandler() override { return this; }
   CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
@@ -173,13 +176,30 @@ for(const e of ['playing','ended','pause','error'])v.addEventListener(e,()=>stat
       frame->GetURL(),0);
   }
   void OnLoadError(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame,
-      ErrorCode code, const CefString&, const CefString&) override {
-    if (frame->IsMain()) { std::fprintf(stderr,"BST_LOAD_ERROR code=%d\n",int(code)); std::lock_guard<std::mutex> l(stats_->mutex); ++stats_->load_errors; }
+      ErrorCode code, const CefString&, const CefString& failed_url) override {
+    if (frame->IsMain()) {
+      std::fprintf(stderr,"BST_LOAD_ERROR code=%d\n",int(code));
+      std::lock_guard<std::mutex> l(stats_->mutex);
+      // The direct local WebM navigation reported ERR_ABORTED in the latest of two
+      // successful PCM experiments. Do not generalize this to other loads.
+      // The gate below still requires independently observed playback end.
+      if (media_ && code==ERR_ABORTED && failed_url.ToString()==source_url_)
+        ++stats_->local_media_aborts;
+      else
+        ++stats_->load_errors;
+    }
   }
   bool OnConsoleMessage(CefRefPtr<CefBrowser>, cef_log_severity_t, const CefString& message,
       const CefString&, int) override {
     if (media_ && message.ToString().starts_with("BST_MEDIA_")) {
-      std::fprintf(stderr,"%s\n",message.ToString().c_str()); return true;
+      const auto msg=message.ToString();
+      std::fprintf(stderr,"%s\n",msg.c_str());
+      std::lock_guard<std::mutex> l(stats_->mutex);
+      if (msg.starts_with("BST_MEDIA_PLAY_RESOLVED ")) stats_->media_play_resolved=true;
+      if (msg.starts_with("BST_MEDIA_ended ")) stats_->media_ended=true;
+      if (msg.starts_with("BST_MEDIA_error ") || msg.starts_with("BST_MEDIA_PLAY_REJECTED ") ||
+          msg=="BST_MEDIA_NO_VIDEO") stats_->media_failed=true;
+      return true;
     }
     return false;
   }
@@ -187,6 +207,7 @@ for(const e of ['playing','ended','pause','error'])v.addEventListener(e,()=>stat
  private:
   std::shared_ptr<Stats> stats_;
   bool media_;
+  std::string source_url_;
   IMPLEMENT_REFCOUNTING(ProbeClient);
 };
 
@@ -201,7 +222,7 @@ class ProbeApp final : public CefApp, public CefBrowserProcessHandler {
     CefBrowserSettings settings;
     settings.windowless_frame_rate=30;
     if (!media_) url_="data:text/html;base64,"+CefBase64Encode(kFixture,sizeof(kFixture)-1).ToString();
-    if (!CefBrowserHost::CreateBrowser(window,new ProbeClient(stats_,media_),
+    if (!CefBrowserHost::CreateBrowser(window,new ProbeClient(stats_,media_,url_),
           url_,settings,nullptr,nullptr)) {
       { std::lock_guard<std::mutex> l(stats_->mutex); stats_->create_failed=true; }
       CefQuitMessageLoop();
@@ -265,7 +286,15 @@ int main(int argc,char* argv[]) {
   stats->report();
   const bool visual_ok=stats->loaded && !stats->create_failed && !stats->load_errors &&
     stats->paints>1 && stats->changed>0 && stats->width==kWidth && stats->height==kHeight;
-  const bool audio_ok=!media || (stats->audio_packets>0 && stats->audio_errors==0);
+  // A direct-media navigation abort alone is not a pass: we require
+  // playback resolution, natural completion, audible PCM, intact timestamps,
+  // and all other visual/load checks. This is a short fixture gate only.
+  const bool audio_ok=!media || (stats->local_media_aborts<=1 &&
+    stats->media_play_resolved && stats->media_ended && !stats->media_failed &&
+    stats->audio_packets>0 && stats->audio_starts>0 && stats->audio_stops>0 &&
+    stats->audio_frames>=static_cast<uint64_t>(stats->sample_rate) &&
+    stats->sample_rate>0 && stats->channels>0 && stats->peak>0.0 &&
+    stats->audio_errors==0 && stats->pts_reversals==0);
   std::printf("callback_gate=%s (not an A/V sync or encoding test)\n",
       visual_ok && audio_ok ? "PASS":"FAIL");
   return visual_ok && audio_ok ? 0:1;
