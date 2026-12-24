@@ -1,0 +1,24 @@
+{
+  "date": "2026-12-23",
+  "run_id": 51490411034,
+  "job_id": 159124579674,
+  "commit": "60a0224b858260be6932e9572220990e59dc93c2",
+  "visual": {
+    "gate": "pass",
+    "paint_callbacks": 356,
+    "changed_signatures": 158,
+    "max_paint_gap_ms": 4027.4,
+    "load_errors": 0
+  },
+  "virtual_audio_preflight": "pass",
+  "silent_media": {
+    "gate": "fail",
+    "paint_callbacks": 363,
+    "changed_signatures": 361,
+    "max_paint_gap_ms": 967.6,
+    "load_errors": 1,
+    "audio_starts": 0,
+    "audio_packets": 0
+  },
+  "notes": "Audio backend preflight passed, but silent media did not start the audio callbacks. CEF reported a main-frame load error again, not yet diagnosed. Next test isolates audibility by substituting an original audible nonmusical Opus sample, holding the native probe and virtual audio setup fixed."
+}
