@@ -58,6 +58,37 @@ timeout --kill-after=5s 75s xvfb-run -a -s '-screen 0 1280x720x24' "$bin" | tee 
 grep -F 'callback_gate=PASS' "$work/visual.log"
 echo "::endgroup::"
 
+echo "::group::Prepare private virtual audio output for the hosted runner"
+# The first run proved CEF rendering but the hosted VM had no ALSA card 0.
+# Give the second test a real-time software sink, not a physical sound card.
+sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils libasound2-plugins alsa-utils
+export XDG_RUNTIME_DIR="$work/audio-runtime"
+install -d -m 0700 "$XDG_RUNTIME_DIR"
+unset PULSE_SERVER PULSE_RUNTIME_PATH
+pulseaudio --start --exit-idle-time=-1
+export PULSE_SERVER="unix:$XDG_RUNTIME_DIR/pulse/native"
+trap 'pulseaudio --kill >/dev/null 2>&1 || true' EXIT
+pactl info
+pactl load-module module-null-sink sink_name=bst_lab rate=48000 channels=2
+pactl set-default-sink bst_lab
+pactl list short sinks
+# Ensure Chromium's ALSA fallback resolves to that same PulseAudio output.
+# The config is local to this job; it changes no global audio configuration.
+cat > "$work/asound.conf" <<'ALSA'
+</usr/share/alsa/alsa.conf>
+pcm.!default {
+  type pulse
+}
+ctl.!default {
+  type pulse
+}
+ALSA
+export ALSA_CONFIG_PATH="$work/asound.conf"
+# Explicit preflight: one second of silence must play through the default PCM.
+timeout 10s aplay -q -D default -t raw -f S16_LE -r 48000 -c 2 -d 1 /dev/zero
+echo "virtual_audio_preflight=PASS"
+echo "::endgroup::"
+
 echo "::group::Local audiovisual test (silent Opus track)"
 # Motion test + deliberate silence only: no protected media, speech or music.
 # Probe verifies whether CEF actually delivers PCM samples; silence is valid.
