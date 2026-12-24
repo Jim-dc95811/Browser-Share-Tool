@@ -1,0 +1,41 @@
+{
+  "phase": "1b",
+  "run_id": 51496060752,
+  "job_id": 159143148757,
+  "cef": "158.0.7+g8900448+chromium-158.0.8127.108",
+  "result": "partial success; navigation ERR_ABORTED (-3) counted as failure",
+  "virtual_audio_preflight": "PASS",
+  "visual_probe": {
+    "callback_gate": "PASS",
+    "paint_callbacks": 638,
+    "changed_signatures": 283,
+    "max_paint_gap_ms": 5000.8,
+    "load_errors": 0
+  },
+  "audible_local_media_probe": {
+    "elapsed_ms": 18144.4,
+    "width": 1280,
+    "height": 720,
+    "paint_callbacks": 364,
+    "changed_signatures": 360,
+    "max_paint_gap_ms": 713.1,
+    "audio_starts": 1,
+    "audio_stops": 1,
+    "pcm_packets": 610,
+    "pcm_frames": 624640,
+    "sample_rate_hz": 44100,
+    "channels": 2,
+    "peak": 0.272344,
+    "audio_errors": 0,
+    "within_stream_pts_reversals": 0,
+    "max_pts_step_error_ms": 0.78,
+    "main_frame_load_error_code": -3,
+    "main_frame_load_end_status": -3,
+    "media_play_resolved": true,
+    "media_ended": true,
+    "media_end_seconds": 12.008,
+    "callback_gate": "FAIL"
+  },
+  "scope": "Short local authorized fixture only; no synchronized re-encoding or live delivery demonstrated.",
+  "next": "Classify only matching local fixture ERR_ABORTED separately, require natural playback completion and audible PCM with no other errors."
+}
