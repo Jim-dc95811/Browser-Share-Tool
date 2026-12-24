@@ -16,6 +16,7 @@ import math
 import subprocess
 import sys
 import threading
+import tempfile
 import time
 
 from integrate_capture import FRAME_BYTES, WIDTH, HEIGHT, FPS, require, verify_tracks, check_markers
@@ -176,14 +177,67 @@ def encoder_input_queue_options():
     require(False, "FFmpeg input preflight failed: " + result.stderr.strip())
 
 
+def source_duration(source):
+    """Read duration metadata, or derive a bounded estimate from actual packets.
+
+    MediaRecorder and other live WebM files often omit Segment Duration.
+    Scan only packet metadata, never decode or alter the selected source.
+    """
+    probe = ["ffprobe", "-v", "error"]
+    content = subprocess.check_output(
+        [*probe, "-show_entries", "format=duration", "-of", "json", str(source)],
+        timeout=30,
+    )
+
+    def finite(value):
+        try:
+            number = float(value)
+            return number if math.isfinite(number) else None
+        except (TypeError, ValueError):
+            return None
+
+    duration = finite(json.loads(content).get("format", {}).get("duration"))
+    if duration is not None and duration > 0:
+        return duration, "container metadata"
+
+    print("WebM duration missing; measuring packet timeline (source unchanged)...", flush=True)
+    first = last = None
+    packet_count = 0
+    # Use a temporary file rather than holding an hour of packet metadata in RAM.
+    with tempfile.TemporaryFile(mode="w+t", encoding="utf-8") as packets:
+        result = subprocess.run(
+            [*probe, "-show_entries", "packet=pts_time,dts_time,duration_time",
+             "-of", "compact=p=0:nk=0", str(source)],
+            stdout=packets, stderr=subprocess.PIPE, text=True, errors="replace", timeout=180,
+        )
+        require(result.returncode == 0 and not result.stderr.strip(),
+                "Cannot read the WebM packet timeline: " + result.stderr.strip())
+        packets.seek(0)
+        for line in packets:
+            fields = dict(piece.split("=", 1) for piece in line.strip().split("|") if "=" in piece)
+            pts = finite(fields.get("pts_time"))
+            if pts is None:
+                pts = finite(fields.get("dts_time"))
+            if pts is None:
+                continue
+            length = finite(fields.get("duration_time"))
+            end = pts + max(0.0, length or 0.0)
+            first = pts if first is None else min(first, pts)
+            last = end if last is None else max(last, end)
+            packet_count += 1
+    require(packet_count >= 2 and first is not None and last is not None and last > first,
+            "WebM has neither duration metadata nor a usable packet timeline")
+    return last - first, "packet timeline estimate"
+
+
 def run(args):
     global DURATION, COUNT
     source=args.source.resolve()
     require(source.is_file() and source.suffix.lower()==".webm","Choose an existing local WebM")
     video_queue_args,audio_queue_args=encoder_input_queue_options()
-    content=subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration","-of","json",str(source)],timeout=30)
-    duration=float(json.loads(content)["format"]["duration"])
+    duration,duration_method=source_duration(source)
     require(11.9<=duration<=3600,"Local source must be 12 seconds to 1 hour")
+    print(f"Source duration {duration:.3f}s ({duration_method})",flush=True)
     DURATION=math.ceil((duration+5.48)*FPS)/FPS
     COUNT=round(DURATION*FPS)
     out=args.output.resolve();out.mkdir(parents=True,exist_ok=False)
@@ -275,7 +329,7 @@ def run(args):
         for t in threads:t.join(timeout=5)
         require(not any(t.is_alive() for t in threads) and not errors and not inbox.error,str(errors)+" "+str(inbox.error))
         require(first_media is not None and last_media-first_media>=5 and live_bytes>=65536,"No sustained encoded output during capture")
-        result={"scope":"Windows native local file broadcast burn-in","duration_s":DURATION,
+        result={"scope":"Windows native local file broadcast burn-in","duration_s":DURATION,"source_duration_s":round(duration,3),"source_duration_method":duration_method,
             "live_bytes":live_bytes,"total_bytes":total,"seconds_of_live_output":round(last_media-first_media,3),
             "pictures":inbox.pictures,"pcm_packets":inbox.packets,"pcm_samples":inbox.samples,
             "max_scheduler_lateness_ms":round(max_lateness*1000,2),"peak_queued_video_frames":inbox.max_video,
@@ -312,3 +366,4 @@ if __name__=="__main__":
     p.add_argument("--viewer-port",type=int,default=8834)
     p.add_argument("--smoke",action="store_true")
     run(p.parse_args())
+
