@@ -1,0 +1,17 @@
+{
+  "date": "2026-12-23",
+  "phase": "1A",
+  "cef_version": "158.0.7+g8900448+chromium-158.0.8127.108",
+  "sdk_subset": "user-supplied development headers, wrapper and samples; runtime absent",
+  "source_sha256": "16d5d1176810bfc93823a61f48b55dd8791ab53c71c18eb7c3f485c9454a13c2",
+  "compiler": "g++ (Debian 14.2.0-19) 14.2.0",
+  "compile_flags": "-std=c++20 -Wall -Werror -Wno-missing-field-initializers -Wno-unused-parameter -Wno-deprecated-declarations -Wsign-compare -fno-exceptions -fno-rtti -fPIC -pthread -O2",
+  "source_compile": "pass",
+  "object_format": "ELF 64-bit LSB relocatable x86-64",
+  "object_bytes": 77416,
+  "cmake_configure": "not run",
+  "link": "not run",
+  "runtime": "not run",
+  "raw_callback_observations": null,
+  "notes": "Header compatibility and object generation only. No measured browser audio/video output, no encoding, no LAN."
+}
