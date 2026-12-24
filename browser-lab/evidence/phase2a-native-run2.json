@@ -1,0 +1,112 @@
+{
+  "scope": "offline local CEF callback integration; not a live broadcast",
+  "capture_timeline": {
+    "raw_pictures": 363,
+    "raw_pcm_packets": 610,
+    "input_sample_rate": 44100,
+    "pcm_frames": 624640,
+    "output_video_frames": 489,
+    "clock_start_us": 217666,
+    "estimated_audio_anchor_us": 2325532,
+    "receipt_offset_spread_ms": 1.108,
+    "repeated_frames": 137,
+    "pre_picture_blank_frames": 0,
+    "audio_lead_silence_ms": 2107.868,
+    "audio_tail_silence_ms": 27.959,
+    "note": "Audio offset estimate from callback receipt and PTS; no source marker used to align the output."
+  },
+  "tracks": {
+    "packet_counts": {
+      "video": 489,
+      "audio": 816
+    },
+    "end_times_s": {
+      "video": 16.3,
+      "audio": 16.314
+    },
+    "complete_decode": true
+  },
+  "markers": {
+    "method": "v2 local audio-envelope template cross-correlation",
+    "markers": [
+      {
+        "source_video_s": 1.3,
+        "output_video_s": 3.3,
+        "source_template_start_s": 1.0025,
+        "output_template_start_s": 3.0625,
+        "relative_skew_ms": 60,
+        "match_score": 0.9654,
+        "distinct_match_margin": 0.7743,
+        "confident": true
+      },
+      {
+        "source_video_s": 3.8,
+        "output_video_s": 5.8,
+        "source_template_start_s": 3.5025,
+        "output_template_start_s": 5.5625,
+        "relative_skew_ms": 60,
+        "match_score": 0.9354,
+        "distinct_match_margin": 0.3624,
+        "confident": true
+      },
+      {
+        "source_video_s": 5.3,
+        "output_video_s": 7.3,
+        "source_template_start_s": 4.9975,
+        "output_template_start_s": 7.0575,
+        "relative_skew_ms": 60,
+        "match_score": 0.9706,
+        "distinct_match_margin": 0.5568,
+        "confident": true
+      },
+      {
+        "source_video_s": 7.3,
+        "output_video_s": 9.3,
+        "source_template_start_s": 7.0025,
+        "output_template_start_s": 9.0625,
+        "relative_skew_ms": 60,
+        "match_score": 0.9583,
+        "distinct_match_margin": 0.768,
+        "confident": true
+      },
+      {
+        "source_video_s": 9.8,
+        "output_video_s": 11.8,
+        "source_template_start_s": 9.5025,
+        "output_template_start_s": 11.5625,
+        "relative_skew_ms": 60,
+        "match_score": 0.9412,
+        "distinct_match_margin": 0.3917,
+        "confident": true
+      },
+      {
+        "source_video_s": 11.3,
+        "output_video_s": 13.3,
+        "source_template_start_s": 11.0025,
+        "output_template_start_s": 13.0625,
+        "relative_skew_ms": 60,
+        "match_score": 0.9599,
+        "distinct_match_margin": 0.5339,
+        "confident": true
+      }
+    ],
+    "max_absolute_skew_ms": 60,
+    "drift_spread_ms": 0,
+    "all_matches_confident": true,
+    "passed": true,
+    "limits_ms": {
+      "max_absolute_skew": 180,
+      "drift_spread": 150
+    },
+    "match_limits": {
+      "min_correlation": 0.72,
+      "min_distinct_margin": 0.045
+    },
+    "note": "Independent time-local shape matching; no correction of output timing; markers after 1 s only."
+  },
+  "passed": true,
+  "run_id": 51623078605,
+  "job_id": 159563481535,
+  "artifact_id": 17783672764,
+  "interpretation": "Fresh native capture and encoding passed. All six independently matched audio landmarks were 60 ms later relative to the pictures than in the source, giving zero measured spread at the chosen resolution during the short test. This is not a long-run, first-second, live LAN or Windows test. Startup lead silence and continuous bounded scheduling remain to investigate."
+}
