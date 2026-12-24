@@ -185,6 +185,21 @@ Use the supported bootstrap and matching Windows SDK rather than assuming the
 Linux executable or old Windows standalone sample is sufficient. Do not remove
 the sandbox or normal browser permission controls to simplify packaging.
 
+Update: run 2 completed. Its virtual sound-device preflight and native render
+probe passed, while the fully silent media source again produced no PCM
+callbacks. See [run 2 observations](evidence/phase1b-run2.json). CEF's supplied
+`audio_output_unittest.cc` uses real audio content, and [CEF issue #3319](https://github.com/chromiumembedded/cef/issues/3319)
+discusses capture starting on an audible state transition. Audibility is now a
+hypothesis to test, not an established explanation for this SDK.
+
+[Run 3](https://github.com/Jim-dc95811/Browser-Share-Tool/actions/runs/51492677428)
+uses the same native code and virtual audio setup with an original nonmusical
+sound effect generated for this diagnostic. The checked-in base64 fixture is
+an Opus encoding of the level-adjusted six-second original audio, not an outside
+recording or the private generation state. The locally prepared 12-second
+WebM fixture measured -35.4 dBFS mean and -11.1 dBFS peak on the decoded audio.
+Run 3 is in progress; no nonzero PCM has yet been captured from CEF.
+
 ## Independent timing model (preliminary Phase 2 groundwork)
 
 [`timeline_model.py`](timeline_model.py) and [`test_timeline_model.py`](test_timeline_model.py)
