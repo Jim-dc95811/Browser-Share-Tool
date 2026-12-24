@@ -15,7 +15,7 @@ jobs:
   windows-build:
     if: github.ref == 'refs/heads/browser' && github.repository == 'Jim-dc95811/Browser-Share-Tool'
     runs-on: windows-2022
-    timeout-minutes: 35
+    timeout-minutes: 55
     steps:
       - name: Fetch exact research commit
         shell: pwsh
@@ -26,9 +26,18 @@ jobs:
           if ($LASTEXITCODE) {throw "Git fetch failed"}
           git checkout --detach FETCH_HEAD
           if ($LASTEXITCODE) {throw "Git checkout failed"}
-      - name: Build and validate Windows appliance
+      - name: Download, verify and extract pinned CEF SDK
+        timeout-minutes: 15
         shell: pwsh
-        run: ./browser-lab/windows-appliance/build.ps1
+        run: ./browser-lab/windows-appliance/build.ps1 -Stage prepare
+      - name: Configure and compile native appliance
+        timeout-minutes: 25
+        shell: pwsh
+        run: ./browser-lab/windows-appliance/build.ps1 -Stage compile
+      - name: Stage and validate Windows appliance
+        timeout-minutes: 10
+        shell: pwsh
+        run: ./browser-lab/windows-appliance/build.ps1 -Stage smoke
       - name: Upload approved engineering package
         uses: actions/upload-artifact@v4
         with:
