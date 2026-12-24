@@ -1,0 +1,48 @@
+name: Standalone V6.4 Windows validation
+on:
+  push:
+    branches: [v6.4-candidate]
+    paths: ['standalone-v6.4/**', '.github/workflows/standalone-v64.yml']
+permissions:
+  contents: read
+jobs:
+  windows-validation:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: standalone-v6.4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Prepare bundled art and test dependencies
+        shell: pwsh
+        run: |
+          [IO.File]::WriteAllBytes((Join-Path (Get-Location) 'filing-lady.webp'), [Convert]::FromBase64String((Get-Content -Raw 'filing-lady.webp.b64')))
+          python -m pip install playwright
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg -y --no-progress; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; $env:PATH += ';C:\ProgramData\chocolatey\bin' }
+          ffmpeg -version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ffprobe -version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $edge = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'
+          if (-not (Test-Path $edge)) { throw 'Microsoft Edge executable missing' }
+          "CHROMIUM_PATH=$edge" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Protocol, timing, resource and HTTP regression
+        run: python -m unittest discover -v
+      - name: Publisher privacy, Camera Viewer and synchronization logic
+        shell: pwsh
+        run: |
+          node test_publisher_audio.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node test_camera.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node test_sync_viewer.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Microsoft Edge real WebM encode and playback
+        run: python test_browser_smoke.py
+      - name: Microsoft Edge late join, shared clock and resync
+        run: python test_group_browser.py

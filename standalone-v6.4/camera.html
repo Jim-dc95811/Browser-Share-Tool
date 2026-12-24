@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Browser Share Tool V6.4 — Camera Viewer</title>
+<style>
+:root{font-family:Segoe UI,system-ui,sans-serif;color:#eff4fb;background:#111923;color-scheme:dark}*{box-sizing:border-box}body{margin:0}main{max-width:1100px;margin:auto;padding:16px}header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}h1{font-size:23px;margin:0}a{color:#b6dcff}p{line-height:1.45;margin:8px 0;color:#bbcadc}.warning{background:#382b17;color:#ffe7bd;padding:12px;border-radius:8px}video{display:block;background:#000;width:100%;max-height:65vh;aspect-ratio:16/9;object-fit:contain;border-radius:7px}video:fullscreen{max-height:none;border-radius:0;width:100%;height:100%}.devices{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0}label{display:block;font-size:14px}select,button{font:inherit;color:#eff4fb;border:1px solid #47657c;border-radius:7px;padding:9px;background:#244761}select{display:block;width:100%;margin-top:6px}button{cursor:pointer;font-weight:600}button:disabled{opacity:.5;cursor:default}.controls{display:flex;gap:8px;flex-wrap:wrap}#status{overflow-wrap:anywhere}.error{color:#ffaeab}@media(max-width:560px){.devices{grid-template-columns:1fr}}
+</style></head><body><main>
+<header><h1>Camera Viewer</h1><a href="/" target="_blank" rel="noopener">Publisher</a></header>
+<p class="warning"><strong>Prevent audio feedback:</strong> Before starting, use headphones or mute the publishing computer's speakers at the system level. Keep this tab's audio enabled so your microphone can be shared.</p>
+<video id="preview" playsinline></video>
+<div class="devices"><label>Camera<select id="camera"><option value="">Default camera</option></select></label><label>Microphone<select id="mic"><option value="">Default microphone</option></select></label></div>
+<div class="controls"><button id="start">Start camera</button><button id="stop" disabled>Stop camera</button><button id="full" disabled>Full screen</button></div>
+<p id="status" role="status">Choose your devices, then start the camera. Device names appear after permission is granted.</p>
+<p>On the publisher, select Start capture, choose this Camera Viewer tab, and enable tab audio. To change devices, stop the camera, choose the devices, and start again.</p>
+</main><script>
+"use strict";
+const $=id=>document.getElementById(id),video=$("preview");
+let stream=null,pending=false,closed=false;
+function status(msg,error=false){$("status").textContent=msg;$("status").classList.toggle("error",error);}
+function buttons(){const active=!!stream;$("start").disabled=pending||active;$("stop").disabled=!active;$("camera").disabled=pending||active;$("mic").disabled=pending||active;$("full").disabled=!active||!video.requestFullscreen;}
+function stop(){const old=stream;stream=null;if(old)old.getTracks().forEach(t=>t.stop());video.pause();video.srcObject=null;buttons();}
+async function listDevices(){
+ if(!navigator.mediaDevices?.enumerateDevices)return;
+ const list=await navigator.mediaDevices.enumerateDevices();
+ for(const [id,kind,label] of [["camera","videoinput","camera"],["mic","audioinput","microphone"]]){
+  const select=$(id),active=stream?.getTracks().find(t=>t.kind===(kind==="videoinput"?"video":"audio"))?.getSettings().deviceId,selected=active||select.value;
+  select.replaceChildren(new Option("Default "+label,""));
+  let n=0;for(const d of list.filter(d=>d.kind===kind&&d.deviceId)){n++;select.add(new Option(d.label||label+" "+n,d.deviceId));}
+  if(Array.from(select.options).some(o=>o.value===selected))select.value=selected;
+ }
+}
+$("start").onclick=async()=>{
+ if(pending||stream)return;
+ pending=true;buttons();status("Requesting camera and microphone permission…");
+ try{
+  const camera=$("camera").value,mic=$("mic").value;
+  if(!navigator.mediaDevices?.getUserMedia)throw new Error("Open Camera Viewer from the publisher on localhost.");
+  const next=await navigator.mediaDevices.getUserMedia({
+   video:{width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30},...(camera?{deviceId:{exact:camera}}:{})},
+   audio:{echoCancellation:true,noiseSuppression:true,...(mic?{deviceId:{exact:mic}}:{})}
+  });
+  if(closed){next.getTracks().forEach(t=>t.stop());return;}
+  stream=next;
+  if(!stream.getAudioTracks().length||!stream.getVideoTracks().length)throw new Error("Both a camera and a microphone are required.");
+  for(const track of stream.getTracks())track.addEventListener("ended",()=>{if(stream===next){stop();status("Camera or microphone disconnected.",true);}});
+  video.srcObject=stream;video.muted=false;await video.play();
+  await listDevices();
+  status("Camera and microphone active. Share this tab with audio.");
+ }catch(e){stop();status("Camera could not start: "+e.message,true);}
+ finally{pending=false;buttons();}
+};
+$("stop").onclick=()=>{stop();status("Camera stopped.");};
+$("full").onclick=()=>video.requestFullscreen().catch(e=>status("Full screen: "+e.message,true));
+window.addEventListener("pagehide",()=>{closed=true;stop();});
+void listDevices().catch(()=>{});buttons();
+</script></body></html>
