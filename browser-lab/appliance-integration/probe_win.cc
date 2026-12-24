@@ -178,7 +178,7 @@ class ProbeClient final : public CefClient, public CefRenderHandler,
     return true;
   }
   bool OnBeforePopup(CefRefPtr<CefBrowser>,CefRefPtr<CefFrame>,int,const CefString&,
-    const CefString&,WindowOpenDisposition,bool,const CefPopupFeatures&,CefWindowInfo&,
+    const CefString&,CefLifeSpanHandler::WindowOpenDisposition,bool,const CefPopupFeatures&,CefWindowInfo&,
     CefRefPtr<CefClient>&,CefBrowserSettings&,CefRefPtr<CefDictionaryValue>&,bool*) override {return true;}
   bool OnShowPermissionPrompt(CefRefPtr<CefBrowser>,uint64_t,const CefString&,uint32_t,
       CefRefPtr<CefPermissionPromptCallback> callback) override {
