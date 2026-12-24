@@ -83,6 +83,33 @@ if ($Stage -in @('all','smoke')) {
     if (Test-Path "$package/smoke/producer.log") {Get-Content "$package/smoke/producer.log"}
     if (Test-Path "$package/smoke/encoder.log") {Get-Content "$package/smoke/encoder.log"}
     if ($exitCode) {throw "Windows smoke test failed: $exitCode"}
+    # Regression for the uploaded recording's container/codec class. Use only
+    # the existing non-private diagnostic source, not the user's recording.
+    Checkpoint 'Preparing durationless VP9/VFR/mono Opus local recording surrogate'
+    $regression = Join-Path $work 'durationless-vp9-vfr.webm'
+    ffmpeg -hide_banner -loglevel error -nostdin -i "$package/markers.webm" -vf "scale=3816:1662:force_original_aspect_ratio=decrease,pad=3816:1662:(ow-iw)/2:(oh-ih)/2,select='not(mod(n,2))+not(mod(n,7))'" -fps_mode vfr -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -row-mt 1 -threads 4 -b:v 3000k -c:a libopus -ac 1 -ar 48000 -frame_duration 60 -f webm -live 1 $regression
+    if ($LASTEXITCODE) { throw 'Could not prepare durationless VP9 regression' }
+    $meta = ffprobe -v error -show_entries format=duration -of json $regression | ConvertFrom-Json
+    if ($LASTEXITCODE -or $meta.format.PSObject.Properties.Name -contains 'duration') { throw 'Regression input unexpectedly has a duration header' }
+    python "$package/burnin.py" --native "$package/runtime/bst_appliance.exe" --source $regression --output "$package/durationless-smoke" --smoke
+    $exitCode = $LASTEXITCODE
+    if (Test-Path "$package/durationless-smoke/producer.log") { Get-Content "$package/durationless-smoke/producer.log" }
+    if (Test-Path "$package/durationless-smoke/encoder.log") { Get-Content "$package/durationless-smoke/encoder.log" }
+    if ($exitCode) { throw "Durationless VP9 Windows smoke test failed: $exitCode" }
+    $regReport = Get-Content "$package/durationless-smoke/report.json" -Raw | ConvertFrom-Json
+    if ($regReport.source_duration_method -ne 'packet timeline estimate' -or !$regReport.passed) { throw 'Durationless regression gate failed' }
+    Checkpoint 'Durationless VP9/VFR/mono Opus Windows native gate passed'
+    Checkpoint 'Testing native regression output in installed Microsoft Edge'
+    python -m pip install --disable-pip-version-check playwright==1.62.0
+    if ($LASTEXITCODE) { throw 'Browser playback test dependency unavailable' }
+    Push-Location "$package/durationless-smoke"
+    try {
+        python "$env:GITHUB_WORKSPACE/browser-lab/mse-lab/probe.py" "$package/durationless-smoke/live.webm"
+        if ($LASTEXITCODE) { throw 'Edge native regression playback failed' }
+        $mseReport = Get-Content "mse-report.json" -Raw | ConvertFrom-Json
+        if (!$mseReport.original.ok -or !$mseReport.ordered.ok) { throw 'Actual emitted WebM was rejected by Edge' }
+    } finally { Pop-Location }
+    Checkpoint 'Edge MSE accepted the exact native regression output'
     'WINDOWS_SMOKE_GATE=PASS' | Set-Content "$package/WINDOWS_SMOKE_PASS.txt"
     Get-ChildItem "$package/runtime" -Recurse -File | Measure-Object -Property Length -Sum
     Checkpoint 'Windows native smoke gate passed; engineering package ready'
