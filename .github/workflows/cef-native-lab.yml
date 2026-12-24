@@ -1,0 +1,36 @@
+name: CEF native callback lab
+on:
+  push:
+    branches: [browser]
+    paths:
+      - '.github/workflows/cef-native-lab.yml'
+      - 'browser-lab/cef_probe/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: cef-native-lab-browser
+  cancel-in-progress: true
+jobs:
+  native-lab:
+    if: github.ref == 'refs/heads/browser' && github.repository == 'Jim-dc95811/Browser-Share-Tool'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Fetch the exact public research commit
+        shell: bash
+        run: |
+          git init .
+          git remote add origin "https://github.com/Jim-dc95811/Browser-Share-Tool.git"
+          git fetch --depth=1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - name: Ensure native build and runtime prerequisites
+        shell: bash
+        run: |
+          cmake --version
+          g++ --version
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xvfb xauth libgtk-3-0t64 libnss3 libgbm1 libasound2t64 libxss1 ffmpeg
+      - name: Build the exact native CEF probe and measure callbacks
+        shell: bash
+        run: bash browser-lab/cef_probe/ci/run_linux_lab.sh
