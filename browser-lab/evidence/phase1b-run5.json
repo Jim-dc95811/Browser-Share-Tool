@@ -1,0 +1,41 @@
+{
+  "phase": "1b",
+  "run_id": 51497544912,
+  "job_id": 159147957962,
+  "cef": "158.0.7+g8900448+chromium-158.0.8127.108",
+  "result": "PASS",
+  "visual_probe": {
+    "callback_gate": "PASS",
+    "paint_callbacks": 410,
+    "changed_signatures": 182,
+    "max_paint_gap_ms": 4999.9,
+    "load_errors": 0
+  },
+  "audible_local_media_probe": {
+    "elapsed_ms": 18120.5,
+    "width": 1280,
+    "height": 720,
+    "paint_callbacks": 363,
+    "changed_signatures": 360,
+    "max_paint_gap_ms": 755.8,
+    "audio_starts": 1,
+    "audio_stops": 1,
+    "pcm_packets": 610,
+    "pcm_frames": 624640,
+    "sample_rate_hz": 44100,
+    "channels": 2,
+    "peak": 0.272344,
+    "audio_errors": 0,
+    "within_stream_pts_reversals": 0,
+    "max_pts_step_error_ms": 0.78,
+    "local_media_aborts": 1,
+    "other_load_errors": 0,
+    "media_play_resolved": true,
+    "media_ended": true,
+    "media_end_seconds": 12.008,
+    "media_failed": false,
+    "callback_gate": "PASS"
+  },
+  "scope": "Short local authorized fixture on Linux. Local navigation abort is classified separately only with successful playback completion. Not synchronized re-encoding, live delivery, Windows compatibility or endurance.",
+  "next": "Integrate native capture with the independent encoder and timeline; validate A/V synchronization before LAN relay integration."
+}
