@@ -1,0 +1,44 @@
+{
+  "date": "2026-12-23",
+  "run_id": 51489229271,
+  "job_id": 159120630166,
+  "commit": "5fac87cd702e4051e5da273c7cf1b826c3811d0f",
+  "cef_version": "158.0.7+g8900448+chromium-158.0.8127.108",
+  "archive_sha256": "aa7b76bc8cf7f326c79ae270cc34a3c5bae480ed698f0b8e4e899e6f91a322da",
+  "vendor_sha1_check": "pass",
+  "cmake_configure": "pass",
+  "link": "pass",
+  "sandbox_disabled": false,
+  "visual": {
+    "gate": "pass",
+    "loaded": 1,
+    "load_errors": 0,
+    "width": 1280,
+    "height": 720,
+    "paint_callbacks": 360,
+    "changed_signatures": 158,
+    "max_paint_gap_ms": 4091.8,
+    "elapsed_ms": 22093.1,
+    "audio_packets": 0
+  },
+  "silent_media": {
+    "gate": "fail",
+    "loaded": 1,
+    "load_errors": 1,
+    "width": 1280,
+    "height": 720,
+    "paint_callbacks": 363,
+    "changed_signatures": 361,
+    "max_paint_gap_ms": 85.1,
+    "elapsed_ms": 18130,
+    "audio_starts": 0,
+    "audio_packets": 0,
+    "audio_frames": 0
+  },
+  "runner_diagnostic": [
+    "ALSA: cannot find card '0'",
+    "PcmOpen: default,No such file or directory",
+    "PcmOpen: plug:default,No such file or directory"
+  ],
+  "notes": "Full native link and visual callback pass. Silent-media gate did not receive PCM on runner lacking default sound output; one media load error remains unidentified. Virtual audio-device preflight added for the next run. No A/V sync or encoding test performed."
+}
