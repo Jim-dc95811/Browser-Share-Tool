@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Browser Lab — local visual fixture</title>
+<style>
+  * { box-sizing:border-box; }
+  body { margin:0; background:#111d2b; color:#e9f1f6; font:18px system-ui,sans-serif; }
+  header { display:flex; padding:14px 20px; align-items:center; gap:16px; background:#22344a; }
+  strong { flex:1; }
+  button { font:inherit; font-weight:600; background:#1c6baa; color:white; border:0; border-radius:6px; padding:9px 17px; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:default; }
+  main { display:grid; place-items:center; min-height:75vh; padding:18px; }
+  canvas { display:block; width:min(100%, 1280px); height:auto; border:1px solid #536b85; }
+  p { text-align:center; color:#b9c8d5; font-size:15px; padding:0 18px; }
+</style>
+<header>
+ <strong>Browser Lab · local visual fixture</strong>
+ <button id="start">Start pattern</button>
+ <button id="stop" disabled>Stop</button>
+ <span id="state" role="status">Ready</span>
+</header>
+<main><canvas id="pattern" width="1280" height="720" aria-label="Diagnostic moving and still pattern"></canvas></main>
+<p>Test sequence: 5 seconds moving · 5 seconds completely still · 5 seconds moving. No network, camera, microphone or sound.</p>
+<script>
+'use strict';
+const canvas = document.querySelector('#pattern');
+const ctx = canvas.getContext('2d', {alpha:false});
+const startButton = document.querySelector('#start');
+const stopButton = document.querySelector('#stop');
+const status = document.querySelector('#state');
+let animation = null, startAt = 0, phase = -1;
+function paint(label, sequenceTime, moving) {
+  ctx.fillStyle = '#203852';
+  ctx.fillRect(0, 0, 1280, 720);
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = '#eaf0f6';
+  ctx.font = 'bold 45px system-ui';
+  ctx.fillText(label, 54, 48);
+  ctx.font = '30px monospace';
+  ctx.fillText(sequenceTime === null ? 'No source started' : sequenceTime.toFixed(3) + ' sec', 54, 112);
+  const width = 1120;
+  for(let i=0;i<8;i++){
+    ctx.fillStyle = ['#f0f0f0','#f5ce45','#4ac4c8','#50bb70','#c36bd9','#d64e56','#3663ba','#121212'][i];
+    ctx.fillRect(80+i*width/8, 216, width/8, 240);
+  }
+  ctx.fillStyle = '#111c2b';
+  ctx.fillRect(80,520,width,94);
+  ctx.fillStyle = '#eaf0f6';
+  ctx.fillRect(80+(moving?((sequenceTime*220)%(width-100)):0),520,100,94);
+}
+function tick(now){
+  const t=(now-startAt)/1000;
+  const next=t<5?0:t<10?1:t<15?2:3;
+  if(next!==phase){
+    phase=next;
+    status.textContent=['Moving','Still','Moving','Finished'][phase];
+    if(phase===1) paint('STILL — no canvas updates',5,false);
+    if(phase===3){
+      paint('FINISHED',15,false);
+      animation=null; startButton.disabled=false;stopButton.disabled=true;return;
+    }
+  }
+  if(phase===0||phase===2) paint('MOTION',t,true);
+  // During the still phase, only the scheduler runs; the canvas and DOM do not change.
+  animation=requestAnimationFrame(tick);
+}
+startButton.addEventListener('click',()=>{
+  if(animation!==null)return;
+  startAt=performance.now();
+  phase=-1;startButton.disabled=true;stopButton.disabled=false;
+  animation=requestAnimationFrame(tick);
+});
+stopButton.addEventListener('click',()=>{
+  if(animation!==null) cancelAnimationFrame(animation);
+  animation=null;phase=-1;paint('STOPPED',null,false);
+  status.textContent='Stopped';startButton.disabled=false;stopButton.disabled=true;
+});
+paint('READY',null,false);
+</script>
+</html>
