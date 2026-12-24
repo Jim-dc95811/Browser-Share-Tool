@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 import threading
 from playwright.sync_api import sync_playwright
+from webm_mse import WebMOrder
 
 def vint(data, pos, ident=False):
     lead=data[pos]
@@ -74,6 +75,12 @@ async ({init, media})=>{
 def main():
     raw=Path(sys.argv[1]).read_bytes()
     init,core,media,ids=split(raw)
+    adapter=WebMOrder()
+    ordered=b"".join(part for off in range(0,len(raw),65536) for part in adapter.feed(raw[off:off+65536]))
+    adapter.finish()
+    ordered_init,_,ordered_media,_=split(ordered)
+    print("Block order adapter",json.dumps(adapter.report()),flush=True)
+    assert len(ordered)==len(raw)
     print("WebM preamble:",ids, "init bytes:",len(init),"core:",len(core),"media:",len(media),flush=True)
     class Page(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
@@ -87,7 +94,7 @@ def main():
         with sync_playwright() as p:
             browser=p.chromium.launch(channel="msedge",headless=True,chromium_sandbox=True)
             try:
-                for name,h in (("original",init),("core_init_only",core)):
+                for name,h,body in (("original",init,media),("ordered",ordered_init,ordered_media)):
                     page=browser.new_page()
                     cdp=page.context.new_cdp_session(page)
                     cdp.send("Media.enable")
@@ -95,13 +102,13 @@ def main():
                         cdp.on(event,lambda d,e=event:print(e,json.dumps(d),flush=True))
                     page.goto(f"http://127.0.0.1:{server.server_port}/")
                     enc=lambda b:base64.b64encode(b).decode("ascii")
-                    report[name]=page.evaluate(JS,{"init":enc(h),"media":enc(media)})
+                    report[name]=page.evaluate(JS,{"init":enc(h),"media":enc(body)})
                     print(name,json.dumps(report[name]),flush=True)
                     page.close()
             finally:browser.close()
     finally:server.shutdown();server.server_close()
     Path("mse-report.json").write_text(json.dumps(report,indent=2))
     print("MSE REPORT",json.dumps(report),flush=True)
-    return 0 if report["original"]["ok"] or report["core_init_only"]["ok"] else 1
+    return 0 if report["ordered"]["ok"] else 1
 
 if __name__=="__main__":sys.exit(main())
