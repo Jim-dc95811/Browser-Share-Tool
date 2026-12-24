@@ -1,0 +1,57 @@
+{
+  "scope": "synthetic moving/still/moving visual with silent audio; no browser or network involved",
+  "ffmpeg": "ffmpeg version 7.1.6-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers",
+  "seconds_requested": 15,
+  "phase_seconds": 5,
+  "wall_seconds": 14.742,
+  "output_bytes": 3975451,
+  "read_operations": 100,
+  "first_pipe_read_s": 0.483,
+  "max_observed_pipe_read_gap_s": 2.004,
+  "pipe_measurement_note": "OS reads are not media-chunk or cluster boundaries.",
+  "tracks": {
+    "video": {
+      "codec": "vp8",
+      "packets": 450,
+      "first_pts_s": 0.0,
+      "last_pts_s": 14.967,
+      "end_pts_s": 15.0,
+      "max_pts_gap_s": 0.034,
+      "monotonic_pts": true,
+      "resolution": [
+        1280,
+        720
+      ],
+      "frame_rate": "30/1",
+      "keyframes": 8,
+      "max_keyframe_interval_s": 2.0,
+      "first_packet_keyframe": true
+    },
+    "audio": {
+      "codec": "opus",
+      "packets": 751,
+      "first_pts_s": -0.007,
+      "last_pts_s": 14.994,
+      "end_pts_s": 15.014,
+      "max_pts_gap_s": 0.021,
+      "monotonic_pts": true,
+      "sample_rate": 48000,
+      "channels": 2
+    }
+  },
+  "track_end_difference_s": 0.014,
+  "decode_error": "",
+  "tests": {
+    "exactly_one_video_and_one_audio": true,
+    "vp8_720p30": true,
+    "opus_stereo_48k": true,
+    "video_frame_count": true,
+    "video_pts_continuous": true,
+    "audio_pts_continuous": true,
+    "full_video_and_audio_coverage": true,
+    "track_end_difference_under_50ms": true,
+    "keyframe_interval_at_most_2_05s": true,
+    "complete_decode": true
+  },
+  "passed": true
+}
