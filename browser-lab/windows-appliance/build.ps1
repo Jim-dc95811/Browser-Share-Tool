@@ -66,6 +66,7 @@ if ($Stage -in @('all','smoke')) {
     Copy-Item "$sdk/CREDITS.html" "$package/CEF-CREDITS.html"
     Copy-Item "$src/burnin.py","$src/start.py","$src/Start Burn-In.bat","$src/README.md" $package
     Copy-Item "$env:GITHUB_WORKSPACE/browser-lab/cef_probe/ci/integrate_capture.py" $package
+    Copy-Item "$env:GITHUB_WORKSPACE/browser-lab/mse-lab/webm_mse.py" $package
     $ff = Get-Command ffmpeg -ErrorAction SilentlyContinue
     if (!$ff) {throw 'No FFmpeg encoder on this Windows test runner; native build is not yet qualified'}
     $audio = Join-Path $work 'audible-test.opus'

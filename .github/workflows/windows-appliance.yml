@@ -4,6 +4,7 @@ on:
     branches: [browser]
     paths:
       - 'browser-lab/windows-appliance/**'
+      - 'browser-lab/mse-lab/webm_mse.py'
       - '.github/workflows/windows-appliance.yml'
   workflow_dispatch:
 permissions:

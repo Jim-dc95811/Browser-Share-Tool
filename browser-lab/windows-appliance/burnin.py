@@ -19,6 +19,7 @@ import threading
 import time
 
 from integrate_capture import FRAME_BYTES, WIDTH, HEIGHT, FPS, require, verify_tracks, check_markers
+from webm_mse import WebMOrder
 
 HEADER = struct.Struct("<qqIIII")
 RATE = 44100
@@ -196,6 +197,7 @@ def run(args):
     total=live_bytes=0
     first_media=last_media=None
     inbox=Inbox()
+    webm_order=WebMOrder()
     vq,aq=queue.Queue(24),queue.Queue(64)
     try:
         if args.v63:
@@ -226,18 +228,20 @@ def run(args):
             try:
                 with (out/"live.webm").open("xb") if args.smoke else contextlib.nullcontext() as f:
                     seq=0
-                    while data:=enc.stdout.read1(65536):
-                        if f is not None:f.write(data)
-                        total+=len(data)
-                        if state:
-                            with state.lock:state.session.append(seq,data,time.monotonic())
-                            seq+=1
-                        if producer.poll() is None:
-                            live_bytes+=len(data)
-                            if live_bytes>=65536:
-                                now=time.monotonic()
-                                if first_media is None:first_media=now
-                                last_media=now
+                    while raw:=enc.stdout.read1(65536):
+                        for data in webm_order.feed(raw):
+                            if f is not None:f.write(data)
+                            total+=len(data)
+                            if state:
+                                with state.lock:state.session.append(seq,data,time.monotonic())
+                                seq+=1
+                            if producer.poll() is None:
+                                live_bytes+=len(data)
+                                if live_bytes>=65536:
+                                    now=time.monotonic()
+                                    if first_media is None:first_media=now
+                                    last_media=now
+                    webm_order.finish()
             except Exception as e:errors.append(str(e))
         threads=[threading.Thread(target=inbox.reader,args=(handoff,nonce),daemon=True),
             threading.Thread(target=feeder,args=(vl,vq,errors),daemon=True),
@@ -276,7 +280,7 @@ def run(args):
             "pictures":inbox.pictures,"pcm_packets":inbox.packets,"pcm_samples":inbox.samples,
             "max_scheduler_lateness_ms":round(max_lateness*1000,2),"peak_queued_video_frames":inbox.max_video,
             "peak_queued_audio_bytes":inbox.max_audio,"audio_receipt_offset_spread_ms":round((inbox.offset_max-inbox.offset_min)/1000,2),
-            "passed":True}
+            "webm_order":webm_order.report(),"passed":True}
         if args.smoke:
             result["tracks"]=verify_tracks(out/"live.webm",COUNT)
             result["markers"]=check_markers(source,out/"live.webm")
