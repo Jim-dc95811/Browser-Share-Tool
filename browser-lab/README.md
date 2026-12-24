@@ -140,11 +140,16 @@ the upstream README. Do not commit SDK binaries or generated recordings to this
 repository. Check redistribution/license requirements before packaging.
 
 Current research environment: Linux x64, Python, Node, GCC/G++, FFmpeg and
-FFprobe available. The Chromium launcher points to an absent executable,
-and the CEF SDK and CMake are not installed. Phase 1 browser execution is
-therefore pending. Phase 0 runs without any browser dependency.
+FFprobe available. The Chromium launcher points to an absent executable. A
+user-supplied CEF 158.0.7 Linux x64 development-source subset has now been
+inspected. The standard runtime binaries/resources and CMake are still absent.
+Phase 0 runs without any browser dependency.
 
-The small local fixture `source_fixture.html` is prepared for the actual browser
-callback experiment. It is not yet captured by the native engine.
+**Phase 1A — 2026-12-23:** the [native callback probe](cef_probe/README.md)
+compiled to an x86-64 object using the supplied exact CEF headers. See the
+[compile evidence](evidence/phase1a-compile.json). We have not linked or run it;
+no raw browser picture or audio has been measured. The first native probe uses
+its own embedded motion/still fixture and an optional explicitly selected local
+WebM. `source_fixture.html` remains available for later browser tests.
 
 **Nothing here changes the V6.4 production release.**
