@@ -89,17 +89,21 @@ timeout 10s aplay -q -D default -t raw -f S16_LE -r 48000 -c 2 -d 1 /dev/zero
 echo "virtual_audio_preflight=PASS"
 echo "::endgroup::"
 
-echo "::group::Local audiovisual test (silent Opus track)"
-# Motion test + deliberate silence only: no protected media, speech or music.
-# Probe verifies whether CEF actually delivers PCM samples; silence is valid.
+echo "::group::Local audiovisual test (audible nonmusical Opus track)"
+# Run 2's sound-device preflight passed, but a fully silent source never
+# triggered CEF's audio handler. Test the same video with an original audible
+# diagnostic recording. This is not a synchronization-marker experiment.
+base64 --decode "$probe/../fixtures/audible-test.opus.b64" > "$work/audible-test.opus"
+printf '%s  %s\n' db07e24cb9c70146d22b4c4ebd4ebe7d60992375d041e6f40607e2d0c4b82b15 "$work/audible-test.opus" | sha256sum --check -
 ffmpeg -hide_banner -loglevel error -y -f lavfi -i 'testsrc2=size=640x360:rate=30' \
-  -f lavfi -i 'anullsrc=r=48000:cl=stereo' -t 12 \
-  -c:v libvpx -deadline realtime -b:v 600k -c:a libopus -b:a 32k "$work/fixture.webm"
+  -stream_loop 1 -i "$work/audible-test.opus" -t 12 \
+  -c:v libvpx -deadline realtime -b:v 600k -c:a libopus -b:a 32k -ac 2 "$work/fixture.webm"
 ffprobe -v error -show_entries stream=codec_name,codec_type -of compact "$work/fixture.webm"
+ffmpeg -hide_banner -i "$work/fixture.webm" -map 0:a -af volumedetect -f null - 2>&1 | grep -E 'mean_volume|max_volume'
 # User explicitly selects this local file with --media. No autoplay policy bypass.
 timeout --kill-after=5s 75s xvfb-run -a -s '-screen 0 1280x720x24' \
   "$bin" "--media=$work/fixture.webm" | tee "$work/media.log"
 grep -F 'callback_gate=PASS' "$work/media.log"
 echo "::endgroup::"
 
-echo 'Native picture and silent-PCM callback gates passed (not a lip-sync test).'
+echo 'Native picture and audible-PCM callback gates passed (not a lip-sync test).'
