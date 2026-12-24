@@ -60,7 +60,7 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(headers["Permissions-Policy"], "camera=(self), microphone=(self)")
         self.assertIn(b"getUserMedia", body)
-        script = re.search(r"<script>(.*?)</script>", body.decode(), re.S).group(1)
+        script = re.search(r"<script>(.*?)</script>", body.decode().replace("\r\n", "\n").replace("\r", "\n"), re.S).group(1)
         digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
         self.assertIn("'sha256-"+digest+"'", headers["Content-Security-Policy"])
         self.assertIn("frame-ancestors 'none'", headers["Content-Security-Policy"])
@@ -119,14 +119,14 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(self.req(self.b,"/api/live","GET",b"x")[0],400)
         host = self.host(self.a)
         for framing, status in [
-            ("Content-Length: 2\r\nContent-Length: 2","400 Bad Request"),
-            ("Transfer-Encoding: chunked\r\nContent-Length: 2","400 Bad Request"),
-            ("Content-Length: +2","400 Bad Request"),
-            ("Content-Length: 8193","413 Request Entity Too Large"),
+            ("Content-Length: 2\r\nContent-Length: 2",400),
+            ("Transfer-Encoding: chunked\r\nContent-Length: 2",400),
+            ("Content-Length: +2",400),
+            ("Content-Length: 8193",413),
         ]:
             req = f"POST /api/start HTTP/1.1\r\nHost: {host}\r\n{framing}\r\n\r\n{{}}".encode()
             response=self.raw(self.a,req)
-            self.assertIn(status.encode(),response)
+            self.assertEqual(response.split(b" ", 2)[:2],[b"HTTP/1.1",str(status).encode()],response)
             self.assertIn(b"Connection: close",response)
         response=self.raw(self.a,(f"POST /api/start HTTP/1.1\r\nHost: {host}\r\nExpect: 100-continue\r\nContent-Length: 2\r\n\r\n").encode())
         self.assertIn(b"417 Expectation Failed",response)

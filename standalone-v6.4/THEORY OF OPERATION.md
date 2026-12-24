@@ -16,7 +16,7 @@ GET /camera is a fixed publisher-only HTML resource, with camera and microphone 
 The following is the retained V6.2 clock and transport design.
 
 ## Architectural invariant
-The publisher still sends the original MediaRecorder chunks. V6.1 validation, retry acknowledgement, byte-offset reads, rolling retention and keyframe rejoin remain. There is no new video encoder, remuxer, disk spool, music mixing, clock packet service, third-party runtime module, or relay thread per viewer beyond the inherited HTTP service.
+The publisher still sends the original MediaRecorder chunks. The default rolling server history is bounded by 120 seconds, 96 MiB and 4,096 chunks; the 10-second presentation delay is separate from storage retention. V6.1 validation, retry acknowledgement, byte-offset reads, rolling retention and keyframe rejoin remain. There is no new video encoder, remuxer, disk spool, music mixing, clock packet service, third-party runtime module, or relay thread per viewer beyond the inherited HTTP service.
 
 ## Shared media clock
 The incremental WebM parser reads Info TimestampScale (default 1 ms), Cluster Timestamp and signed block-relative timestamp. It observes audio/video time but saves no extracted media. A bounded timestamp anchor deque is kept parallel to the inherited random-access byte anchor deque. It is evicted with the byte history and rolled back on a rejected chunk.
