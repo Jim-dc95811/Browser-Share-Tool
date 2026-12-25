@@ -1,5 +1,7 @@
 # Browser LAN Broadcaster
 
+> **Project archive — V6.4 is the final Browser Share Tool version (December 25, 2026).** No further development is planned for this project. Future development continues at **[The Screen Transporter](https://github.com/Jim-dc95811/The_ScreenTransporter)**. The [archive website](https://jim-dc95811.github.io/Browser-Share-Tool/#downloads) preserves the final V6.4 package links, documentation and historical engineering materials. The source on this main branch is the earlier V6 release, preserved below for reference.
+
 **One PC. Many screens. Free & Open Source.**
 
 Browser LAN Broadcaster (V6, formerly Remote Edge Server) captures a playing Microsoft Edge tab on Windows 11, transports its encoded WebM stream through a small Python server, and plays it in a browser on another computer. The same local-network approach supports reusable older PCs and portable presentations using a laptop and Wi-Fi router. V6 has been field-tested with Microsoft Edge; support for other publishing browsers is not yet validated.
@@ -15,7 +17,7 @@ flowchart LR
     E --> F[Audio and video]
 ```
 
-## Start here
+## Original V6 quick start (historical)
 
 1. Download the repository using **Code → Download ZIP** and extract all files into one folder on the Windows 11 machine or VM.
 2. Install a supported 64-bit Python 3 release (3.12 or later recommended; code requires at least 3.9) if Python is not already installed. No pip packages are required.
