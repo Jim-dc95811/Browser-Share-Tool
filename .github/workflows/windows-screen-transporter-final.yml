@@ -1,0 +1,101 @@
+name: The Screen Transporter final burn-in candidate
+on:
+  push:
+    branches: [screen-transporter-final-burn-in]
+    paths:
+      - 'browser-lab/appliance-integration/**'
+      - '.github/workflows/windows-screen-transporter-final.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: screen-transporter-final
+  cancel-in-progress: false
+jobs:
+  final-windows-package:
+    if: github.ref == 'refs/heads/screen-transporter-final-burn-in' && github.repository == 'Jim-dc95811/Browser-Share-Tool'
+    runs-on: windows-2022
+    timeout-minutes: 20
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Fetch exact candidate commit
+        shell: pwsh
+        run: |
+          git init .
+          git remote add origin https://github.com/Jim-dc95811/Browser-Share-Tool.git
+          git fetch --depth=1 origin "$env:GITHUB_SHA"
+          if ($LASTEXITCODE) {throw 'Git fetch failed'}
+          git checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE) {throw 'Git checkout failed'}
+      - name: Restore exact previously validated complete Windows appliance
+        uses: actions/download-artifact@v4
+        with:
+          name: Browser-Broadcast-Appliance-Region-Audio-Windows-x64
+          run-id: '51830665023'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/The Screen Transporter
+      - name: Stage branded complete package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $src=Join-Path $env:GITHUB_WORKSPACE 'browser-lab/appliance-integration'
+          $package=Join-Path $env:RUNNER_TEMP 'The Screen Transporter'
+          $system=Join-Path $package 'system'
+          $python=Join-Path $system 'python/python.exe'
+          $snapshot=Join-Path $env:RUNNER_TEMP 'screen-transporter-baseline.json'
+          & $python "$src/stage_screen_transporter.py" stage $package $src $snapshot
+          if ($LASTEXITCODE) {throw 'Branding stage failed'}
+          icacls "$system/runtime" /grant '*S-1-15-2-2:(OI)(CI)(RX)'
+          if ($LASTEXITCODE) {throw 'Runtime ACL failed'}
+      - name: Regression gates using bundled Python and real Windows desktop
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $src=Join-Path $env:GITHUB_WORKSPACE 'browser-lab/appliance-integration'
+          $package=Join-Path $env:RUNNER_TEMP 'The Screen Transporter'
+          $system=Join-Path $package 'system'
+          $python=Join-Path $system 'python/python.exe'
+          $tests=@('test_engine.py','test_region.py','test_region_audio.py','branding_smoke.py','region_ui_smoke.py','region_smoke.py')
+          foreach ($test in $tests) {
+            if (Test-Path "$system/$test") {throw "Unexpected pre-existing test file: $test"}
+            Copy-Item "$src/$test" $system
+          }
+          try {
+            foreach ($test in $tests) {
+              Write-Host "Running $test using bundled Python in a package path containing spaces"
+              & $python "$system/$test"
+              if ($LASTEXITCODE) {throw "Regression failed: $test"}
+            }
+          } finally {
+            foreach($test in $tests) {Remove-Item "$system/$test" -ErrorAction SilentlyContinue}
+          }
+          Remove-Item "$system/integration-smoke" -Recurse -Force
+          'SCREEN_TRANSPORTER_GATE=PASS: branding, bundled Python, QR, File Lady, read-only viewer, UI scaling/consent, 13 unit tests and actual Windows GDI fixture region isolation/encoding. Native audio helper inherited byte-for-byte from the prior validated fixture build; real devices and final endurance remain field qualification.' | Set-Content "$system/WINDOWS_SCREEN_TRANSPORTER_PASS.txt"
+      - name: Verify all non-branding package bytes and write inventory
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $src=Join-Path $env:GITHUB_WORKSPACE 'browser-lab/appliance-integration'
+          $package=Join-Path $env:RUNNER_TEMP 'The Screen Transporter'
+          $system=Join-Path $package 'system'
+          $snapshot=Join-Path $env:RUNNER_TEMP 'screen-transporter-baseline.json'
+          & "$system/python/python.exe" "$src/stage_screen_transporter.py" verify $package $snapshot $env:GITHUB_SHA
+          if ($LASTEXITCODE) {throw 'Runtime or package integrity mismatch'}
+      - name: Upload complete final burn-in candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: The-Screen-Transporter-Windows-x64-Final-Burn-In
+          path: ${{ runner.temp }}/The Screen Transporter/
+          retention-days: 14
+          if-no-files-found: error
+      - name: Export test diagnostics if a gate fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Screen-Transporter-diagnostics
+          path: |
+            ${{ runner.temp }}/The Screen Transporter/system/integration-smoke/**/*.log
+            ${{ runner.temp }}/The Screen Transporter/system/integration-smoke/**/report.json
+          if-no-files-found: ignore
