@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Browser Broadcast Appliance — Viewer</title><style>
+<title>The Screen Transporter — Viewer</title><style>
 :root{color-scheme:dark;font-family:Segoe UI,system-ui,sans-serif;background:#111923;color:#eff4fb}*{box-sizing:border-box}
 body{margin:0;min-height:100vh;display:grid;place-items:center}main{width:min(100%,calc((100vh - 30px)*1.77778));width:min(100%,calc((100dvh - 30px)*1.77778));position:relative;margin:auto}header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}h1{font-size:22px;margin:0}p{color:#acbed0;line-height:1.5;margin:8px 0}
 .video{margin:0;background:#000;overflow:hidden;position:relative;aspect-ratio:16/9;display:grid;place-items:center}
@@ -13,7 +13,7 @@ button,select{font:inherit;border:1px solid #46667d;border-radius:7px;padding:9p
 
 <div class="video"><video id="v" playsinline></video><div id="overlay" class="overlay"><div id="waitingArt"><img src="/filing-lady.webp" alt="The filing lady searching her files"><div class="dots" aria-hidden="true"><i></i><i></i><i></i></div></div><strong id="message">Waiting for tab selection</strong><button id="play" hidden>Play with sound</button></div></div>
 <section id="panel" aria-label="Playback controls and information" hidden>
-<header><h1>Browser Broadcast Appliance</h1><div class="controls"><label for="delay">Playback buffer</label><select id="delay"><option value="5">5 seconds</option><option value="10" selected>10 seconds</option><option value="20">20 seconds</option></select><button id="join">Rejoin live</button></div></header>
+<header><h1>The Screen Transporter</h1><div class="controls"><label for="delay">Playback buffer</label><select id="delay"><option value="5">5 seconds</option><option value="10" selected>10 seconds</option><option value="20">20 seconds</option></select><button id="join">Rejoin live</button></div></header>
 <div class="metrics"><div class="metric"><small>Buffered ahead</small><strong id="buffer">0.0 s</strong><div class="bar"><i id="bar"></i></div></div><div class="metric"><small>Received this connection</small><strong id="bytes">0.0 MB</strong></div><div class="metric"><small>Capture quality</small><strong id="quality">—</strong></div><div class="metric"><small>Playback mode / sync error</small><strong id="syncMetric">Connecting…</strong></div></div>
 <p id="recovery" role="status"></p>
 <p id="status" role="status">Connecting to the publisher…</p>
