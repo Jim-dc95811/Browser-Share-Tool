@@ -1,4 +1,5 @@
 """Local consent, preview and visible live boundary for screen-region source."""
+import time
 import tkinter as tk
 from tkinter import ttk, messagebox
 from PIL import ImageTk
@@ -13,9 +14,10 @@ def selection_from_points(a,b,screen):
 
 
 class RegionUI:
-    def __init__(self, root, browser, start, stop, restore):
+    def __init__(self, root, browser, start, stop, restore, resync):
         self.root=root; self.browser=browser
         self.start_callback=start; self.stop_callback=stop;self.restore=restore
+        self.resync_callback=resync; self.resync_until=0; self.live_run=None; self.stopping=False
         self.windows=[]; self.active=True; self.committed=False
         self.screen=native_size(); self.origin=None; self.rect=None
         self.overlay=None;self.status=None;self.mode="silent"
@@ -30,7 +32,9 @@ class RegionUI:
     def cancel(self):
         if not self.active:return
         if self.committed:
+            self.stopping=True
             if self.status:self.status.set("Stopping…")
+            if hasattr(self,"resync_control"):self.resync_control.configure(state="disabled")
             self.stop_callback()
         else:self.finish()
 
@@ -54,7 +58,7 @@ class RegionUI:
         self.canvas=tk.Canvas(self.overlay,bg="#0c1721",highlightthickness=0,cursor="crosshair")
         self.canvas.pack(fill="both",expand=True)
         self.canvas.create_text(sw//2,35,text="Drag around the content to share  •  Esc cancels",fill="white",font=("Segoe UI",18,"bold"))
-        self.canvas.create_text(sw//2,66,text="Leave a small strip above or below for the Stop control.",fill="white",font=("Segoe UI",11))
+        self.canvas.create_text(sw//2,66,text="Leave a small strip above or below for live controls.",fill="white",font=("Segoe UI",11))
         self.overlay.bind("<Escape>",lambda e:self.cancel())
         self.canvas.bind("<ButtonPress-1>",self.down)
         self.canvas.bind("<B1-Motion>",self.motion)
@@ -118,13 +122,13 @@ class RegionUI:
             self.go_button.pack(side="top",fill="x",pady=(0,4))
             self.cancel_button.pack(side="top",fill="x")
         audio_panel=ttk.Frame(body);audio_panel.pack(side="bottom",fill="x",pady=(4,0))
-        self.system_audio=tk.BooleanVar(dlg,value=False)
+        self.system_audio=tk.BooleanVar(dlg,value=True)
         self.mic_audio=tk.BooleanVar(dlg,value=False)
         self.system_check=ttk.Checkbutton(audio_panel,text="System audio (all default output sounds)",variable=self.system_audio)
         self.mic_check=ttk.Checkbutton(audio_panel,text="Microphone (default input)",variable=self.mic_audio)
         self.system_check.pack(anchor="w")
         self.mic_check.pack(anchor="w")
-        caption=ttk.Label(audio_panel,text="Anything inside the rectangle may be seen. Audio is off unless selected.",
+        caption=ttk.Label(audio_panel,text="Anything inside the rectangle may be seen. Uncheck system audio for silence; microphone is off by default.",
                           wraplength=max(100,target_w-44),justify="left")
         caption.pack(fill="x",pady=(4,0))
         title=ttk.Label(body,text=f"Selected region: {w} × {h} pixels",
@@ -169,7 +173,7 @@ class RegionUI:
         space=above if use_above else below
         scale=max(1.0,float(self.root.tk.call("tk","scaling"))/(96/72))
         control_height=min(space-8,max(40,round(40*scale)))
-        control_width=min(sw,max(440,round(440*scale)))
+        control_width=min(sw,max(500,round(500*scale)))
         top=y-control_height-4 if use_above else y+h+4
         left=min(max(0,x),sw-control_width)
         b=self.window(f"{control_width}x{control_height}+{left}+{top}","#a92f27")
@@ -178,19 +182,23 @@ class RegionUI:
         # Pixel-sized font is deliberate: the small live strip is measured
         # in physical pixels and must never clip its Stop button.
         font_px=max(12,min(24,round(control_height*.32)))
-        self.stop_control=tk.Button(b,text="Stop",command=self.cancel,font=("Segoe UI",-font_px,"bold"),
-                                    takefocus=True,padx=8,pady=0,borderwidth=1,highlightthickness=1)
-        # Native Tk themes can add DPI-scaled chrome. Measure the actual
-        # button before showing, then reduce its pixel font if necessary.
-        self.stop_control.update_idletasks()
-        while self.stop_control.winfo_reqheight()>control_height-2 and font_px>9:
+        def control(label,command,state="normal"):
+            return tk.Button(b,text=label,command=command,font=("Segoe UI",-font_px,"bold"),
+                             state=state,takefocus=True,padx=6,pady=0,borderwidth=1,highlightthickness=1)
+        self.stop_control=control("Stop",self.cancel)
+        self.resync_control=control("Resync All",self.resync,"disabled")
+        buttons=(self.stop_control,self.resync_control)
+        b.update_idletasks()
+        while (max(c.winfo_reqheight() for c in buttons)>control_height-2 or
+               sum(c.winfo_reqwidth() for c in buttons)>control_width-140) and font_px>9:
             font_px-=1
-            self.stop_control.configure(font=("Segoe UI",-font_px,"bold"))
-            self.stop_control.update_idletasks()
-        self.stop_control.pack(side="right",padx=5,pady=0,fill="y")
+            for c in buttons:c.configure(font=("Segoe UI",-font_px,"bold"))
+            b.update_idletasks()
+        self.stop_control.pack(side="right",padx=4,pady=0,fill="y")
+        self.resync_control.pack(side="right",padx=4,pady=0,fill="y")
         self.live_label=tk.Label(b,textvariable=self.status,fg="white",bg="#a92f27",
                                  font=("Segoe UI",-font_px,"bold"))
-        self.live_label.pack(side="left",padx=10,fill="both",expand=True)
+        self.live_label.pack(side="left",padx=6,fill="both",expand=True)
         b.bind("<Escape>",lambda e:self.cancel());b.deiconify();b.lift()
         # Let the selection and preview windows disappear before obtaining live pixels.
         self.root.after(300,self.start)
@@ -198,7 +206,22 @@ class RegionUI:
     def start(self):
         if self.active and self.committed:self.start_callback(self.region if self.mode=="silent" else (*self.region,self.mode))
 
+    def resync(self):
+        run=self.live_run
+        if not self.active or not self.committed or self.stopping or not run or run.finished.is_set() or not run.bytes:
+            return
+        try:
+            accepted=self.resync_callback()
+        except Exception:
+            accepted=False
+        self.resync_until=time.monotonic()+2.5
+        self.status.set("Resync requested" if accepted else "Resync unavailable")
+
     def update(self,run):
         if not self.active or not self.committed:return
-        if self.status and run and not run.finished.is_set():
-            self.status.set("ON AIR • "+MODE_LABEL[self.mode] if run.bytes else "Starting • "+MODE_LABEL[self.mode])
+        self.live_run=run
+        ready=bool(run and not run.finished.is_set() and run.bytes and not self.stopping)
+        self.resync_control.configure(state="normal" if ready else "disabled")
+        if self.status and run and not run.finished.is_set() and not self.stopping:
+            if time.monotonic()>=self.resync_until:
+                self.status.set("ON AIR • "+MODE_LABEL[self.mode] if run.bytes else "Starting • "+MODE_LABEL[self.mode])
