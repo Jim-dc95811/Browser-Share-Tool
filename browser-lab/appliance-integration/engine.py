@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import re
 import secrets
 import socket
 import struct
@@ -45,6 +46,14 @@ def require(value, message):
     if not value:raise RuntimeError(message)
 
 def source_request(kind,value):
+    if kind=="address":
+        # The location field displays the local path after Open file; Go/Enter
+        # must reopen that file instead of treating the drive colon as a port.
+        text=str(value).strip()
+        local=text[1:-1] if len(text)>=2 and text[0]==text[-1]=='"' else text
+        if Path(local).is_absolute() or re.match(r"^[A-Za-z]:[\\/]",local):
+            return source_request("file",local)
+        return source_request("web",text)
     if kind=="camera":return kind,""
     if kind=="file":
         p=Path(value).expanduser().resolve()
