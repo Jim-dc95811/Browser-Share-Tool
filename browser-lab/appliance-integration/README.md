@@ -17,8 +17,11 @@ preview, in its ordinary application. The Screen Transporter transmits the selec
    above or below. Esc cancels.
 3. Confirm the preview and audio choices. System audio is checked by default; microphone
    is unchecked. Uncheck both for silent capture. Nothing is broadcast before confirmation.
-4. Click **Start broadcast**. The main control window stays hidden. The red rectangle and live
-   strip remain outside the captured pixels. Use **Resync All** during broadcast or **Stop**.
+4. Click **Start broadcast**. The dashboard automatically minimizes to the taskbar. The red
+   rectangle and live strip remain outside the captured pixels. Use **Resync All** or
+   **Stop** from the strip, or restore the dashboard from the taskbar to inspect statistics
+   and use those same controls. Keep the restored dashboard outside the rectangle; any
+   overlapping pixels can be seen by the audience. Minimize again without interrupting the feed.
    Stop restores the dashboard; the viewer may still play buffered content.
 5. Viewers use their ordinary compatible browser or the unchanged dedicated receiver.
 
