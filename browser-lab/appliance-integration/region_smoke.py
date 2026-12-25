@@ -30,13 +30,21 @@ def run():
         a=Appliance("127.0.0.1",0)
         base=ROOT/"integration-smoke"/"region"
         s=a.start("region",region,base,smoke=True,limit=18)
-        change=None;deadline=time.monotonic()+65
+        change=None;resynced=False;deadline=time.monotonic()+65
         while not s.finished.is_set() and time.monotonic()<deadline:
             root.update()
+            if s.started is not None and s.elapsed()>5 and s.bytes and not resynced:
+                with a.state.lock:
+                    prior=a.state.group.revision
+                    sid=a.state.session.sid
+                    a.resync()
+                    assert a.state.group.revision>prior and a.state.session.sid==sid and a.active is s
+                resynced=True
             if s.started is not None and s.elapsed()>7 and change is None:
                 interior.configure(bg="#0000ff");root.update();change=True
             time.sleep(.02)
         assert s.finished.is_set(), "Region source did not finish"
+        assert resynced,"Live shared-clock resync not tested"
         r=s.report
         assert r and r["passed"] and r["published_bytes"]>0 and r["pcm_packets"]==0,r
         f=base/"live.webm"
@@ -60,7 +68,7 @@ def run():
         assert green>=3 and blue>=3,(green,blue)
         sound=subprocess.check_output(cmd+["-vn","-f","s16le","pipe:1"],timeout=60)
         assert len(sound)>1000 and not any(sound),"Capture unexpectedly contains audible PCM"
-        print("REGION_GATE=PASS",json.dumps({"green_frames":green,"blue_frames":blue,"audible":False,"report":r}),flush=True)
+        print("REGION_GATE=PASS",json.dumps({"green_frames":green,"blue_frames":blue,"audible":False,"resynced_without_source_restart":resynced,"report":r}),flush=True)
         f.unlink()
     finally:
         if a:a.close()
