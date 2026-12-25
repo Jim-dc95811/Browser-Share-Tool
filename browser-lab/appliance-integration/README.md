@@ -1,4 +1,4 @@
-# The Screen Transporter — Windows x64 Final Burn-in Candidate
+# The Screen Transporter — Windows x64 Refinement Candidate
 
 Windows x64. Branding-only release of the validated screen-region + optional audio package.
 The native browser, audio acquisition, encoder, transport, shared-clock behavior,
@@ -11,6 +11,18 @@ Both local windows open, and the broadcaster presents the audience URL and QR co
 Select the appropriate audience LAN adapter. Connect ordinary web receivers or the
 dedicated receiver to that URL; no receiver update required.
 
+## Windows Firewall preflight
+
+For a selected audience adapter, the broadcaster performs a read-only inspection of the actual
+bundled Python publisher path, active network profile and relevant application-specific inbound
+rules before starting its listener. A firewall rule is not proof that a real receiver can connect.
+The **Firewall…** control offers details and a recheck. If appropriate on a Private network,
+review the explicit IPv4 audience scope and approve one application-specific inbound TCP 8834
+rule through Windows administrator consent. The selected adapter/address and audience ranges
+are scoped; Public profiles and managed restrictions are not changed. No existing rules are
+removed or edited. No rule or elevation is required for local-only use. Verify access with a
+real receiver. Never disable the firewall.
+
 ## Screen region and optional audio
 
 1. Open your document, presentation or other authorized material in its normal application.
@@ -18,16 +30,15 @@ dedicated receiver to that URL; no receiver update required.
    if prompted. The broadcaster windows temporarily hide.
 3. Drag a rectangle inside the primary display, leaving a narrow strip above or
    below the rectangle for the live Stop control. Esc cancels.
-4. Inspect the local preview. Optionally select system audio (default output endpoint), microphone (default input), or both. Both boxes start unchecked. Click **Start broadcast**. The local preview
-   and selection overlay close; a red outline and Stop control sit outside the
+4. Inspect the local preview. Optionally select system audio (default output endpoint), microphone (default input), or both. System audio starts checked; uncheck it for a silent region. Microphone starts unchecked. Click **Start broadcast**. The local preview
+   and selection overlay close; a red outline and Resync All / Stop controls sit outside the
    captured pixels. The usual synchronized WebM stream starts.
-5. Click Stop to end the source and return to the normal broadcaster windows.
+5. Use **Resync All** on the live strip to request the existing shared-clock resync without stopping the source. Click Stop to end the source and return to the normal broadcaster windows.
    Receivers can consume frames already buffered before Stop.
 
 **Presenter privacy:** The source is the screen rectangle, not an application
 window. Any other window or notification that overlaps it may appear. Keep
-private content outside the region while live. Screen region is silent by default; no audio endpoint is opened until explicitly
-selected and the broadcast is confirmed. System audio is the entire Windows
+private content outside the region while live. System audio is selected by default; the confirmation preview gives you the option to uncheck it. No audio endpoint opens until the broadcast is explicitly confirmed. System audio is the entire Windows
 default output-device mix, not an audio crop: unrelated application sounds,
 notifications, and local receiver playback on that device can be audible.
 Microphone uses the default input device. When both are selected their samples
