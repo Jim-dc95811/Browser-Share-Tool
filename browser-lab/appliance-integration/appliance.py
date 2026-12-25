@@ -73,8 +73,13 @@ class Presenter:
         shell=ttk.Frame(self.root,padding=12);shell.pack(fill="both",expand=True)
         ttk.Label(shell,text="The Screen Transporter",style="Title.TLabel").pack(anchor="w")
         ttk.Label(shell,text="Synchronized screen sharing",style="Sub.TLabel").pack(anchor="w",pady=(0,8))
-        self.region_button=ttk.Button(shell,text="Screen region",style="Accent.TButton",command=self.select_region,state="disabled")
-        self.region_button.pack(fill="x",pady=(0,5))
+        controls=ttk.Frame(shell);controls.pack(fill="x",pady=(0,5))
+        self.region_button=ttk.Button(controls,text="Screen region",style="Accent.TButton",command=self.select_region,state="disabled")
+        self.region_button.pack(side="left",fill="x",expand=True,padx=(0,4))
+        self.resync_button=ttk.Button(controls,text="Resync All",command=self.resync_region,state="disabled")
+        self.resync_button.pack(side="left",padx=(0,4))
+        self.stop_button=ttk.Button(controls,text="Stop",style="Stop.TButton",command=self.stop_region,state="disabled")
+        self.stop_button.pack(side="right")
         self.status=tk.StringVar(value="Select the audience network.")
         ttk.Label(shell,textvariable=self.status,wraplength=460).pack(fill="x",pady=(0,8))
         metrics=ttk.Frame(shell);metrics.pack(fill="x",pady=(0,8))
@@ -109,7 +114,7 @@ class Presenter:
         self.lobby=ttk.Label(self.join_panel,text="Waiting for media feed",style="Card.TLabel",wraplength=220,justify="center")
         self.lobby.pack(side="left",fill="x",expand=True,padx=8)
         ttk.Label(shell,text="720p / 30 FPS  •  VP8 + Opus  •  10s shared delay",style="Sub.TLabel",wraplength=460).pack(anchor="w",pady=(7,0))
-        ttk.Label(shell,text="Only the confirmed rectangle is shared. System audio includes all default output sounds.",style="Sub.TLabel",wraplength=460).pack(anchor="w",pady=(4,0))
+        ttk.Label(shell,text="Keep this dashboard outside the selected region while on air. System audio includes all default output sounds.",style="Sub.TLabel",wraplength=460).pack(anchor="w",pady=(4,0))
 
     def copy_url(self):
         if self.appliance:
@@ -227,6 +232,14 @@ class Presenter:
 
     def start_region(self,region):
         if self.closing or not self.region_ui or not self.appliance:return
+        ui=self.region_ui
+        # Restore a taskbar entry in the minimized state only after consent;
+        # give Windows time to remove the dashboard before capture begins.
+        self.root.iconify()
+        self.root.after(250,lambda:self.begin_region(ui,region))
+
+    def begin_region(self,ui,region):
+        if self.closing or self.region_ui is not ui or not ui.active or ui.stopping:return
         try:
             LOGS.mkdir(exist_ok=True)
             folder=LOGS/(time.strftime("%Y%m%d-%H%M%S")+"-"+str(time.time_ns())[-6:])
@@ -258,6 +271,9 @@ class Presenter:
         idle=not self.run or self.run.finished.is_set()
         available=bool(self.appliance and not self.firewall_pending and idle and not self.region_ui)
         self.region_button.configure(state="normal" if available else "disabled")
+        live=bool(self.run and not idle and self.region_run is self.run)
+        self.resync_button.configure(state="normal" if live and self.run.bytes else "disabled")
+        self.stop_button.configure(state="normal" if live else "disabled")
         self.copy_button.configure(state="normal" if self.appliance else "disabled")
         if self.appliance:
             with self.appliance.state.lock:
