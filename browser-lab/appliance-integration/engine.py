@@ -22,7 +22,7 @@ import time
 from urllib.parse import urlsplit
 
 from camera_source import start_source
-from region_source import normalize_region
+from region_source import serialize_source_spec, parse_source_spec
 from webm_mse import WebMOrder
 from lan import bindable
 
@@ -56,7 +56,7 @@ def source_request(kind,value):
             return source_request("file",local)
         return source_request("web",text)
     if kind=="camera":return kind,""
-    if kind=="region":return kind,",".join(map(str,normalize_region(value)))
+    if kind=="region":return kind,serialize_source_spec(value)
     if kind=="file":
         p=Path(value).expanduser().resolve()
         require(p.is_file() and p.suffix.lower() in SUPPORTED,"Select a supported local file.")
@@ -337,7 +337,17 @@ class SessionRun:
                    "peak_pcm_bytes":self.inbox.max_audio,"webm_order":order.report(),
                    "decoder_anchors":len(session.index.anchors)}
         except Exception as exc:
-            self.error=str(exc);self.status="Stopped: "+self.error
+            self.error=str(exc)
+            if self.kind=="region" and parse_source_spec(self.value)[1]!="silent":
+                # Native helper errors are printed to the local producer log.
+                # Provide a useful error without exposing any captured samples.
+                try:
+                    tail=(self.log_dir/"producer.log").read_text(errors="replace")[-2048:]
+                    messages=[line.strip() for line in tail.splitlines()
+                              if "WASAPI " in line or "capture stopped:" in line or "device unavailable" in line]
+                    if messages:self.error+=" — "+messages[-1][:240]
+                except OSError:pass
+            self.status="Stopped: "+self.error
             self.report={"passed":False,"kind":self.kind,"error":self.error,"published_bytes":self.bytes}
         finally:
             self.inbox.close()
@@ -356,6 +366,7 @@ class SessionRun:
                 with self.state.lock:
                     session.finished=True;session.finished_at=time.monotonic()
             if self.report:
+                if self.kind=="region":self.report["region_audio"]=parse_source_spec(self.value)[1]
                 with contextlib.suppress(OSError):
                     (self.log_dir/"report.json").write_text(json.dumps(self.report,indent=2)+"\n")
             if not self.error:self.status="Ready for next source"
