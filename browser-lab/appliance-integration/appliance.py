@@ -6,7 +6,7 @@ import subprocess
 import sys
 import time
 import tkinter as tk
-from tkinter import ttk, filedialog, messagebox
+from tkinter import ttk, filedialog, messagebox, simpledialog
 import threading
 
 from PIL import Image, ImageTk
@@ -15,6 +15,7 @@ from lan import discover_lan_addresses
 from region_source import dpi_awareness, parse_source_spec
 from region_audio import MODE_LABEL
 from region_ui import RegionUI
+from firewall_preflight import inspect as inspect_firewall, describe as describe_firewall, scopes as audience_scopes, allow_approved
 
 NAVY="#152739"; BLUE="#1761a0"; TEAL="#007980"; LIGHT="#edf3f9"; WHITE="#ffffff"; MUTED="#526479"
 APP_HOME=ROOT.parent
@@ -25,9 +26,10 @@ class Presenter:
         self.root=root;self.native=native;self.acl=acl; self.appliance=None
         self.addresses=addresses;self.closing=False;self.pending_source=None;self.run=None
         self.region_ui=None;self.region_start_queued=False;self.region_run=None
+        self.firewall_info=None;self.firewall_generation=0;self.firewall_pending=False;self.firewall_ip=None
         self.last_frame=None;self.last_motion=0;self.last_status="";self.preview_photo=None
         self.root.title("The Screen Transporter — Broadcaster")
-        self.root.geometry("550x760+35+35");self.root.minsize(480,680);self.root.configure(bg=LIGHT)
+        self.root.geometry("550x800+35+35");self.root.minsize(480,680);self.root.configure(bg=LIGHT)
         self.browser=tk.Toplevel(root);self.browser.title("The Screen Transporter — Browser")
         self.browser.geometry("970x690+600+35");self.browser.minsize(720,480)
         self.browser.configure(bg=LIGHT)
@@ -66,6 +68,11 @@ class Presenter:
         self.lan_combo.bind("<<ComboboxSelected>>",lambda _:self.bind_lan())
         self.address=tk.StringVar(value="Starting audience service…")
         ttk.Label(net,textvariable=self.address,style="Card.TLabel",wraplength=460).pack(anchor="w")
+        fw_row=ttk.Frame(net,style="Card.TFrame");fw_row.pack(fill="x",pady=(4,0))
+        self.firewall_status=tk.StringVar(value="Firewall: waiting for audience network")
+        ttk.Label(fw_row,textvariable=self.firewall_status,style="Sub.TLabel",wraplength=320).pack(side="left",fill="x",expand=True)
+        self.firewall_button=ttk.Button(fw_row,text="Firewall…",command=self.firewall_dialog,state="disabled")
+        self.firewall_button.pack(side="right",padx=(4,0))
         self.join_panel=ttk.Frame(net,style="Card.TFrame");self.join_panel.pack(fill="x",pady=(12,0))
         self.qr=ttk.Label(self.join_panel,background=WHITE);self.qr.pack(side="left",padx=(0,16))
         pic=Image.open(ROOT/"receiver"/"filing-lady.webp");pic.thumbnail((190,175))
@@ -140,10 +147,47 @@ class Presenter:
 
     def bind_lan(self):
         if self.run and not self.run.finished.is_set():return
+        if self.firewall_pending:return
         ip=self.lan_choices.get(self.interface.get())
         if not ip:return
+        if self.appliance:self.appliance.close();self.appliance=None
+        self.firewall_ip=ip;self.firewall_info=None;self.firewall_button.configure(state="disabled")
+        self.qr.configure(image="")
+        self.address.set("Checking audience network…")
+        if ip=="127.0.0.1":
+            self.firewall_info=inspect_firewall(ip)
+            self.firewall_status.set(self.firewall_info["status"])
+            self.start_audience(ip)
+            return
+        self.firewall_status.set("Firewall: checking bundled publisher…")
+        self.firewall_worker(ip,lambda:inspect_firewall(ip),start_listener=True)
+
+    def firewall_worker(self,ip,operation,*,start_listener=False):
+        if self.closing or self.firewall_pending:return
+        self.firewall_pending=True;self.firewall_generation+=1;generation=self.firewall_generation
+        self.firewall_button.configure(state="disabled");self.lan_combo.configure(state="disabled")
+        result={}
+        def work():
+            try:result["info"]=operation()
+            except Exception as e:
+                result["error"]=str(e);result["info"]=inspect_firewall(ip)
+        threading.Thread(target=work,daemon=True).start()
+        def poll():
+            if self.closing or generation!=self.firewall_generation:return
+            if "info" not in result:self.root.after(100,poll);return
+            self.firewall_pending=False;self.firewall_info=result["info"]
+            self.firewall_status.set(self.firewall_info["status"])
+            self.lan_combo.configure(state="readonly")
+            self.firewall_button.configure(state="normal" if ip!="127.0.0.1" else "disabled")
+            if start_listener:self.start_audience(ip)
+            elif "error" in result:
+                self.firewall_status.set("Firewall: rule not confirmed; recheck")
+                messagebox.showwarning("Firewall",result["error"],parent=self.root)
+        self.root.after(100,poll)
+
+    def start_audience(self,ip):
+        if self.closing:return
         try:
-            if self.appliance:self.appliance.close();self.appliance=None
             self.appliance=Appliance(ip,native=self.native)
             self.address.set(self.appliance.url)
             photo=Image.open(BytesIO(qr_png(self.appliance.url))).convert("RGB").resize((175,175),Image.Resampling.NEAREST)
@@ -152,6 +196,31 @@ class Presenter:
         except Exception as e:
             self.status.set(str(e));self.address.set("Audience listener unavailable")
             messagebox.showerror("Audience network",str(e),parent=self.root)
+
+    def firewall_dialog(self):
+        if self.firewall_pending or not self.firewall_info or self.firewall_ip=="127.0.0.1":return
+        if self.run and not self.run.finished.is_set():return
+        info=self.firewall_info;ip=self.firewall_ip
+        if not info.get("can_add"):
+            if messagebox.askyesno("Firewall preflight",describe_firewall(info)+"\n\nCheck again?",parent=self.root):
+                self.firewall_status.set("Firewall: checking bundled publisher…")
+                self.firewall_worker(ip,lambda:inspect_firewall(ip))
+            return
+        choice=messagebox.askyesnocancel("Firewall preflight",describe_firewall(info)+"\n\nYes: review a narrowly scoped Private-network rule.\nNo: recheck.\nCancel: leave unchanged.",parent=self.root)
+        if choice is None:return
+        if not choice:
+            self.firewall_status.set("Firewall: checking bundled publisher…")
+            self.firewall_worker(ip,lambda:inspect_firewall(ip));return
+        value=simpledialog.askstring("Authorized audience","Confirm the authorized private IPv4 network(s), one or more CIDRs separated by commas.\nThe detected LAN subnet is filled in; change only for explicitly authorized routed audiences.",initialvalue=info["scope"],parent=self.root)
+        if value is None:return
+        try:remote=audience_scopes(value)
+        except ValueError as e:
+            messagebox.showerror("Audience scope",str(e),parent=self.root);return
+        text="Request administrator approval to add ONE inbound Windows Firewall rule?\n\n"
+        text+=f"Program: {info['program']}\nProtocol/port: TCP 8834\nProfile: Private only\nInterface: {info['alias']}\nLocal address: {ip}\nAllowed audience: {', '.join(remote)}\nEdge traversal: blocked\n\nExisting rules and profiles will not be changed."
+        if not messagebox.askyesno("Approve firewall rule",text,parent=self.root,default="no"):return
+        self.firewall_status.set("Firewall: waiting for administrator approval…")
+        self.firewall_worker(ip,lambda:allow_approved(info,remote))
 
     def open_url(self):
         try:
@@ -168,6 +237,7 @@ class Presenter:
         if messagebox.askyesno("Camera and microphone","Broadcast the default camera and microphone to the connected audience?",parent=self.browser):
             self.location.set("Camera / microphone");self.request("camera","")
     def select_region(self):
+        if self.firewall_pending:return
         if not self.appliance:
             messagebox.showinfo("Audience network","Select the broadcaster LAN interface first.",parent=self.root);return
         if self.region_ui or self.region_start_queued:return
@@ -188,7 +258,7 @@ class Presenter:
         self.window_states=(self.root.state(),self.browser.state())
         self.root.withdraw();self.browser.withdraw()
         try:
-            self.region_ui=RegionUI(self.root,self.browser,self.start_region,self.stop_region,self.restore_region)
+            self.region_ui=RegionUI(self.root,self.browser,self.start_region,self.stop_region,self.restore_region,self.resync_region)
         except Exception as e:
             self.restore_region();messagebox.showerror("Screen region",str(e),parent=self.browser)
 
@@ -214,6 +284,8 @@ class Presenter:
             if state=="zoomed":win.state("zoomed")
 
     def request(self,kind,value):
+        if self.firewall_pending:
+            messagebox.showinfo("Audience network","Wait for firewall preflight to finish.",parent=self.root);return
         if not self.appliance:
             messagebox.showinfo("Audience network","Select the broadcaster LAN interface first.",parent=self.root);return
         self.pending_source=(kind,value)
@@ -234,8 +306,14 @@ class Presenter:
         self.pending_source=None
         if self.run:self.run.stop()
     def resync(self):
-        if self.appliance:
+        if self.appliance and self.run and not self.run.finished.is_set() and self.run.bytes:
             self.appliance.resync();self.status.set("Resync requested for all receivers.")
+            return True
+        return False
+    def resync_region(self):
+        if self.region_run is self.run and self.region_run is not None:
+            return self.resync()
+        return False
     def send(self,kind,a=0,b=0,c=0,d=0,e=0):
         if self.run and self.run.kind!="region" and not self.run.finished.is_set():self.run.command(kind,a,b,c,d,e)
     @staticmethod
@@ -283,6 +361,8 @@ class Presenter:
             self.audience.set(str(viewers))
         if self.run:
             done=self.run.finished.is_set()
+            if not self.firewall_pending and self.firewall_ip and self.firewall_ip!="127.0.0.1":
+                self.firewall_button.configure(state="normal" if done else "disabled")
             self.stop_button.configure(state="disabled" if done else "normal")
             self.resync_button.configure(state="normal" if not done and self.run.bytes else "disabled")
             self.status.set(self.run.status)
@@ -293,7 +373,7 @@ class Presenter:
             if done or not self.run.bytes:
                 if not self.lady.winfo_manager():self.lady.pack(side="right")
             elif self.lady.winfo_manager():self.lady.pack_forget()
-            if done:
+            if done and not self.firewall_pending:
                 self.lan_combo.configure(state="readonly")
                 if self.pending_source:self.begin_pending()
             self.draw_preview()
