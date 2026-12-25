@@ -1,0 +1,94 @@
+name: Windows appliance local-file acceptance matrix
+on:
+  push:
+    branches: [browser-appliance-file-validation]
+    paths:
+      - 'browser-lab/appliance-integration/**'
+      - '.github/workflows/windows-appliance-file-validation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: bst-windows-appliance-file-validation
+  cancel-in-progress: false
+jobs:
+  windows-build:
+    if: github.ref == 'refs/heads/browser-appliance-file-validation' && github.repository == 'Jim-dc95811/Browser-Share-Tool'
+    runs-on: windows-2022
+    timeout-minutes: 65
+    steps:
+      - name: Fetch exact research commit
+        shell: pwsh
+        run: |
+          git init .
+          git remote add origin https://github.com/Jim-dc95811/Browser-Share-Tool.git
+          git fetch --depth=1 origin "$env:GITHUB_SHA"
+          if ($LASTEXITCODE) {throw "Git fetch failed"}
+          git checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE) {throw "Git checkout failed"}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Provision and verify FFmpeg test dependency
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (!(Get-Command choco.exe -ErrorAction SilentlyContinue)) { throw 'Chocolatey is unavailable on the Windows runner' }
+          choco install ffmpeg --version=9.1.0 --yes --no-progress
+          if ($LASTEXITCODE) { throw 'Pinned FFmpeg installation failed' }
+          $chocoBin = Join-Path $env:ChocolateyInstall 'bin'
+          if (!(Test-Path $chocoBin)) { throw 'Chocolatey shim directory missing' }
+          $env:PATH = "$chocoBin;$env:PATH"
+          $chocoBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          ffmpeg -version
+          if ($LASTEXITCODE) { throw 'FFmpeg unavailable' }
+          ffprobe -version
+          if ($LASTEXITCODE) { throw 'FFprobe unavailable' }
+          $encoders = ffmpeg -hide_banner -encoders 2>&1 | Out-String
+          if ($LASTEXITCODE -or $encoders -notmatch 'libvpx' -or $encoders -notmatch 'libopus') { throw 'Required VP8/Opus encoders unavailable' }
+          # The engineering burn-in probes input queue option compatibility at startup.
+          ffmpeg -hide_banner -loglevel error -nostdin -f lavfi -i color=c=black:s=32x32:r=30 -frames:v 1 -f null -
+          if ($LASTEXITCODE) { throw 'FFmpeg basic input preflight failed' }
+      - name: Download, verify and extract pinned CEF SDK
+        timeout-minutes: 15
+        shell: pwsh
+        run: ./browser-lab/appliance-integration/build.ps1 -Stage prepare
+      - name: Configure and compile native appliance
+        timeout-minutes: 25
+        shell: pwsh
+        run: ./browser-lab/appliance-integration/build.ps1 -Stage compile
+      - name: Prepare unchanged viewer and run routing regressions
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $src = Join-Path $env:GITHUB_WORKSPACE 'browser-lab/appliance-integration'
+          python -m pip install --disable-pip-version-check Pillow==12.0.0
+          if ($LASTEXITCODE) {throw 'Pillow test dependency failed'}
+          [IO.File]::WriteAllBytes("$src/receiver/filing-lady.webp",[Convert]::FromBase64String((Get-Content "$src/receiver/filing-lady.webp.b64" -Raw)))
+          python "$src/test_engine.py"
+          if ($LASTEXITCODE) {throw 'Routing regression failed'}
+      - name: Test every advertised file type using actual native output
+        timeout-minutes: 25
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $src = Join-Path $env:GITHUB_WORKSPACE 'browser-lab/appliance-integration'
+          $runtime = Join-Path $env:RUNNER_TEMP 'bst-windows/build/Release'
+          icacls "$runtime" /grant '*S-1-15-2-2:(OI)(CI)(RX)'
+          if ($LASTEXITCODE) {throw 'Sandbox runtime ACL setup failed'}
+          $env:BST_DEV_TEST = '1'
+          python "$src/file_matrix.py" "$runtime/bst_appliance.exe" "$env:RUNNER_TEMP/appliance-file-matrix"
+          if ($LASTEXITCODE) {throw 'One or more advertised file types failed; examine complete matrix'}
+      - name: Export per-format test reports and frame evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Browser-Broadcast-Appliance-File-Matrix
+          path: |
+            ${{ runner.temp }}/appliance-file-matrix/file-matrix.json
+            ${{ runner.temp }}/appliance-file-matrix/**/*.log
+            ${{ runner.temp }}/appliance-file-matrix/**/report.json
+            ${{ runner.temp }}/appliance-file-matrix/**/published-frame.png
+          retention-days: 14
+          if-no-files-found: warn
