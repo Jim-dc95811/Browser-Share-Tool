@@ -12,7 +12,6 @@ import struct
 import sys
 import threading
 import time
-from PIL import Image
 
 WIDTH, HEIGHT, FPS = 1280, 720, 30
 HEADER = struct.Struct("<qqIIII")
@@ -103,6 +102,7 @@ class RegionCapture:
             self.close(); raise
 
     def image(self):
+        from PIL import Image
         if native_size() != (self.sw,self.sh):
             raise RuntimeError("Display configuration changed. Capture stopped.")
         # SRCCOPY + CAPTUREBLT: include composited windows within the ROI.
@@ -123,6 +123,7 @@ class RegionCapture:
 
 def fitted_frame(image):
     """Preserve the selected aspect ratio; never stretch or expand the ROI."""
+    from PIL import Image
     scale=min(WIDTH/image.width,HEIGHT/image.height)
     size=(max(1,round(image.width*scale)),max(1,round(image.height*scale)))
     resized=image.resize(size,Image.Resampling.BILINEAR)
