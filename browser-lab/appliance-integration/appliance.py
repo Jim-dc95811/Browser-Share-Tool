@@ -12,6 +12,8 @@ import threading
 from PIL import Image, ImageTk
 from engine import Appliance, ROOT, FILTERS, source_request, qr_png, WIDTH, HEIGHT
 from lan import discover_lan_addresses
+from region_source import dpi_awareness
+from region_ui import RegionUI
 
 NAVY="#152739"; BLUE="#1761a0"; TEAL="#007980"; LIGHT="#edf3f9"; WHITE="#ffffff"; MUTED="#526479"
 APP_HOME=ROOT.parent
@@ -21,6 +23,7 @@ class Presenter:
     def __init__(self,root,*,addresses=None,native=None,acl=True):
         self.root=root;self.native=native;self.acl=acl; self.appliance=None
         self.addresses=addresses;self.closing=False;self.pending_source=None;self.run=None
+        self.region_ui=None;self.region_start_queued=False;self.region_run=None
         self.last_frame=None;self.last_motion=0;self.last_status="";self.preview_photo=None
         self.root.title("Browser Broadcast Appliance — Broadcaster")
         self.root.geometry("550x760+35+35");self.root.minsize(480,680);self.root.configure(bg=LIGHT)
@@ -82,7 +85,7 @@ class Presenter:
         self.stop_button=ttk.Button(buttons,text="Stop broadcast",style="Stop.TButton",command=self.stop,state="disabled")
         self.stop_button.pack(side="left",fill="x",expand=True)
         ttk.Label(shell,text="720p / 30 FPS  •  VP8 + Opus  •  10s shared delay",style="Sub.TLabel",wraplength=470).pack(anchor="w")
-        ttk.Label(shell,text="Share only authorized content on your trusted LAN. The browser window is the only source.",
+        ttk.Label(shell,text="Share only authorized content on your trusted LAN.",
                  style="Sub.TLabel",wraplength=470).pack(anchor="w",pady=(10,0))
 
     def setup_browser(self):
@@ -98,6 +101,7 @@ class Presenter:
         actions=ttk.Frame(shell);actions.pack(fill="x",pady=(0,10))
         ttk.Button(actions,text="Open file…",command=self.open_file).pack(side="left",padx=(0,5))
         ttk.Button(actions,text="Camera / mic",command=self.camera).pack(side="left",padx=(0,5))
+        ttk.Button(actions,text="Screen region",command=self.select_region).pack(side="left",padx=(0,5))
         ttk.Button(actions,text="Stop",style="Stop.TButton",command=self.stop).pack(side="left")
         self.live_text=tk.StringVar(value="NOT BROADCASTING")
         ttk.Label(actions,textvariable=self.live_text,style="Sub.TLabel").pack(side="right")
@@ -111,7 +115,7 @@ class Presenter:
         self.preview.bind("<KeyPress>",self.key_press)
         self.preview.bind("<KeyRelease>",self.key_release)
         self.preview_box=(0,0,1,1)
-        ttk.Label(shell,text="Only this content area is broadcast. Address bar, controls and desktop are excluded. Source audio is not played through the host speakers.",
+        ttk.Label(shell,text="Browser mode excludes address bar, controls and desktop. Screen region mode shares only the confirmed rectangle; overlapping content may be visible.",
           style="Sub.TLabel",wraplength=930).pack(anchor="w",pady=(8,0))
         self.draw_preview(force=True)
 
@@ -162,6 +166,52 @@ class Presenter:
     def camera(self):
         if messagebox.askyesno("Camera and microphone","Broadcast the default camera and microphone to the connected audience?",parent=self.browser):
             self.location.set("Camera / microphone");self.request("camera","")
+    def select_region(self):
+        if not self.appliance:
+            messagebox.showinfo("Audience network","Select the broadcaster LAN interface first.",parent=self.root);return
+        if self.region_ui or self.region_start_queued:return
+        if self.run and not self.run.finished.is_set():
+            if not messagebox.askyesno("Switch source","Stop the existing broadcast and select a screen region?",parent=self.browser):return
+            self.stop();self.region_start_queued=True
+            self.root.after(100,self.wait_region)
+        else:self.open_region_picker()
+
+    def wait_region(self):
+        if self.closing or not self.region_start_queued:return
+        if self.run and not self.run.finished.is_set():
+            self.root.after(100,self.wait_region);return
+        self.region_start_queued=False
+        self.open_region_picker()
+
+    def open_region_picker(self):
+        self.window_states=(self.root.state(),self.browser.state())
+        self.root.withdraw();self.browser.withdraw()
+        try:
+            self.region_ui=RegionUI(self.root,self.browser,self.start_region,self.stop_region,self.restore_region)
+        except Exception as e:
+            self.restore_region();messagebox.showerror("Screen region",str(e),parent=self.browser)
+
+    def start_region(self,region):
+        if self.closing or not self.region_ui:return
+        self.location.set("Screen region (silent)")
+        self.request("region",region)
+        if self.run and self.run.kind=="region" and not self.run.finished.is_set():
+            self.region_run=self.run
+        else:self.region_ui.finish()
+
+    def stop_region(self):
+        if self.region_run and not self.region_run.finished.is_set():
+            self.stop()
+        elif self.region_ui:
+            self.region_ui.finish()
+
+    def restore_region(self):
+        self.region_ui=None;self.region_run=None
+        if self.closing:return
+        self.root.deiconify();self.browser.deiconify()
+        for win,state in zip((self.root,self.browser),self.window_states):
+            if state=="zoomed":win.state("zoomed")
+
     def request(self,kind,value):
         if not self.appliance:
             messagebox.showinfo("Audience network","Select the broadcaster LAN interface first.",parent=self.root);return
@@ -186,7 +236,7 @@ class Presenter:
         if self.appliance:
             self.appliance.resync();self.status.set("Resync requested for all receivers.")
     def send(self,kind,a=0,b=0,c=0,d=0,e=0):
-        if self.run and not self.run.finished.is_set():self.run.command(kind,a,b,c,d,e)
+        if self.run and self.run.kind!="region" and not self.run.finished.is_set():self.run.command(kind,a,b,c,d,e)
     @staticmethod
     def modifiers(state):
         # CEF event flags: shift=2, control=4, alt=8, left=16.
@@ -223,7 +273,7 @@ class Presenter:
             self.preview.create_image(x,y,image=self.preview_photo,anchor="nw")
         else:
             self.preview.create_text(cw//2,ch//2-16,text="Ready to broadcast",fill="white",font=("Segoe UI",22,"bold"))
-            self.preview.create_text(cw//2,ch//2+22,text="Enter an address, open a file, or choose Camera / mic.",fill="#a7bfce",font=("Segoe UI",12))
+            self.preview.create_text(cw//2,ch//2+22,text="Enter an address, open a file, or select a capture source.",fill="#a7bfce",font=("Segoe UI",12))
     def refresh(self):
         if self.closing:return
         if self.appliance:
@@ -246,11 +296,15 @@ class Presenter:
                 self.lan_combo.configure(state="readonly")
                 if self.pending_source:self.begin_pending()
             self.draw_preview()
+        if self.region_ui and self.region_run:
+            if self.region_run.finished.is_set():self.region_ui.finish()
+            else:self.region_ui.update(self.region_run)
         self.root.after(100,self.refresh)
     def close(self):
         if self.closing:return
         self.closing=True
-        self.pending_source=None
+        self.pending_source=None;self.region_start_queued=False
+        if self.region_ui:self.region_ui.finish()
         self.status.set("Closing appliance securely…")
         if self.run:self.run.stop()
         def close_worker():
@@ -266,6 +320,7 @@ class Presenter:
 def main():
     # Boot both local windows; no ordinary browser is opened.
     if sys.platform!="win32":raise SystemExit("The integrated appliance runtime is Windows x64.")
+    dpi_awareness()
     root=tk.Tk();root.withdraw()
     try:
         runtime=ROOT/"runtime"
