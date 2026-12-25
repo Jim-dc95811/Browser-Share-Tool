@@ -1,0 +1,101 @@
+name: The Screen Transporter deployment refinements candidate
+on:
+  push:
+    branches: [screen-transporter-refinements]
+    paths:
+      - 'browser-lab/appliance-integration/**'
+      - '.github/workflows/windows-screen-transporter-refinements.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: screen-transporter-refinements
+  cancel-in-progress: false
+jobs:
+  windows-refinements:
+    if: github.ref == 'refs/heads/screen-transporter-refinements' && github.repository == 'Jim-dc95811/Browser-Share-Tool'
+    runs-on: windows-2022
+    timeout-minutes: 20
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Fetch exact refinement commit
+        shell: pwsh
+        run: |
+          git init .
+          git remote add origin https://github.com/Jim-dc95811/Browser-Share-Tool.git
+          git fetch --depth=1 origin "$env:GITHUB_SHA"
+          if ($LASTEXITCODE) {throw 'Git fetch failed'}
+          git checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE) {throw 'Git checkout failed'}
+      - name: Restore exact complete final burn-in package
+        uses: actions/download-artifact@v4
+        with:
+          name: The-Screen-Transporter-Windows-x64-Final-Burn-In
+          run-id: '51836948502'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/The Screen Transporter
+      - name: Verify full baseline and stage only refinements
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $src=Join-Path $env:GITHUB_WORKSPACE 'browser-lab/appliance-integration'
+          $package=Join-Path $env:RUNNER_TEMP 'The Screen Transporter'
+          $system=Join-Path $package 'system'
+          $python=Join-Path $system 'python/python.exe'
+          $record=Join-Path $env:RUNNER_TEMP 'screen-transporter-refinement-baseline.json'
+          & $python "$src/stage_refinements.py" stage $package $src $record
+          if ($LASTEXITCODE) {throw 'Baseline or staging integrity failure'}
+          icacls "$system/runtime" /grant '*S-1-15-2-2:(OI)(CI)(RX)'
+          if ($LASTEXITCODE) {throw 'Runtime ACL failed'}
+      - name: Windows unit, UI, read-only firewall and live capture/resync gates
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $src=Join-Path $env:GITHUB_WORKSPACE 'browser-lab/appliance-integration'
+          $package=Join-Path $env:RUNNER_TEMP 'The Screen Transporter'
+          $system=Join-Path $package 'system'
+          $python=Join-Path $system 'python/python.exe'
+          $tests=@('test_engine.py','test_region.py','test_region_audio.py','test_firewall_preflight.py','branding_smoke.py','firewall_windows_smoke.py','region_ui_smoke.py','region_smoke.py')
+          foreach($test in $tests) {
+            if(Test-Path "$system/$test"){throw "Unexpected test file: $test"}
+            Copy-Item "$src/$test" $system
+          }
+          try {
+            foreach($test in $tests) {
+              Write-Host "Running $test with bundled Python"
+              & $python "$system/$test"
+              if ($LASTEXITCODE) {throw "Windows regression failed: $test"}
+            }
+          } finally {
+            foreach($test in $tests){Remove-Item "$system/$test" -ErrorAction SilentlyContinue}
+          }
+          Remove-Item "$system/integration-smoke" -Recurse -Force
+          'REFINEMENTS_GATE=PASS: 20 unit tests, read-only preflight and PowerShell syntax, two-window lobby, scaling/consent, system audio default selection, live Resync All controls, actual Windows GDI fixture and in-stream shared clock resync. Elevation/rule application and receiver reachability require field validation.' | Set-Content "$system/WINDOWS_REFINEMENTS_PASS.txt"
+      - name: Verify unchanged media engine and inventory
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $src=Join-Path $env:GITHUB_WORKSPACE 'browser-lab/appliance-integration'
+          $package=Join-Path $env:RUNNER_TEMP 'The Screen Transporter'
+          $system=Join-Path $package 'system'
+          $record=Join-Path $env:RUNNER_TEMP 'screen-transporter-refinement-baseline.json'
+          & "$system/python/python.exe" "$src/stage_refinements.py" verify $package $record $env:GITHUB_SHA
+          if ($LASTEXITCODE) {throw 'Unexpected package change'}
+      - name: Upload complete refinement candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: The-Screen-Transporter-Windows-x64-Refinements
+          path: ${{ runner.temp }}/The Screen Transporter/
+          retention-days: 14
+          if-no-files-found: error
+      - name: Export diagnostics if validation fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Screen-Transporter-refinements-diagnostics
+          path: |
+            ${{ runner.temp }}/The Screen Transporter/system/integration-smoke/**/*.log
+            ${{ runner.temp }}/The Screen Transporter/system/integration-smoke/**/report.json
+          if-no-files-found: ignore
