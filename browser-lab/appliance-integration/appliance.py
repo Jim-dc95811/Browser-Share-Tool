@@ -150,7 +150,7 @@ class Presenter:
 
     def open_url(self):
         try:
-            kind,val=source_request("web",self.location.get())
+            kind,val=source_request("address",self.location.get())
             self.location.set(val);self.request(kind,val)
         except Exception as e:messagebox.showerror("Address",str(e),parent=self.browser)
     def open_file(self):
