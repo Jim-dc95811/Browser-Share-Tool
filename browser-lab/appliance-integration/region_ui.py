@@ -167,10 +167,17 @@ class RegionUI:
         self.status=tk.StringVar(value="Starting region…")
         # Pixel-sized font is deliberate: the small live strip is measured
         # in physical pixels and must never clip its Stop button.
-        font_px=max(12,min(26,round(control_height*.40)))
+        font_px=max(12,min(24,round(control_height*.32)))
         self.stop_control=tk.Button(b,text="Stop",command=self.cancel,font=("Segoe UI",-font_px,"bold"),
-                                    takefocus=True,padx=8,pady=0)
-        self.stop_control.pack(side="right",padx=5,pady=2,fill="y")
+                                    takefocus=True,padx=8,pady=0,borderwidth=1,highlightthickness=1)
+        # Native Tk themes can add DPI-scaled chrome. Measure the actual
+        # button before showing, then reduce its pixel font if necessary.
+        self.stop_control.update_idletasks()
+        while self.stop_control.winfo_reqheight()>control_height-2 and font_px>9:
+            font_px-=1
+            self.stop_control.configure(font=("Segoe UI",-font_px,"bold"))
+            self.stop_control.update_idletasks()
+        self.stop_control.pack(side="right",padx=5,pady=0,fill="y")
         self.live_label=tk.Label(b,textvariable=self.status,fg="white",bg="#a92f27",
                                  font=("Segoe UI",-font_px,"bold"))
         self.live_label.pack(side="left",padx=10,fill="both",expand=True)
