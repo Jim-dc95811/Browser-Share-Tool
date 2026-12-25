@@ -1,0 +1,112 @@
+name: Windows screen-region optional audio package
+on:
+  push:
+    branches: [browser-appliance-region-audio]
+    paths:
+      - 'browser-lab/appliance-integration/**'
+      - '.github/workflows/windows-appliance-region-audio.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: bst-region-audio
+  cancel-in-progress: false
+jobs:
+  windows-region-audio:
+    if: github.ref == 'refs/heads/browser-appliance-region-audio' && github.repository == 'Jim-dc95811/Browser-Share-Tool'
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - name: Fetch exact research commit
+        shell: pwsh
+        run: |
+          git init .
+          git remote add origin https://github.com/Jim-dc95811/Browser-Share-Tool.git
+          git fetch --depth=1 origin "$env:GITHUB_SHA"
+          if ($LASTEXITCODE) {throw "Git fetch failed"}
+          git checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE) {throw "Git checkout failed"}
+      - name: Restore previous complete Windows appliance
+        uses: actions/download-artifact@v4
+        with:
+          name: Browser-Broadcast-Appliance-Screen-Region-DPI-Windows-x64
+          run-id: '51825227556'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/Browser-Broadcast-Appliance-Region-Audio-Windows-x64
+      - name: Compile real WASAPI helper and separate CI-only audio fixture
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $src=Join-Path $env:GITHUB_WORKSPACE 'browser-lab/appliance-integration/region-audio-native'
+          $build=Join-Path $env:RUNNER_TEMP 'bst-audio-native'
+          cmake -S $src -B $build -G 'Visual Studio 17 2022' -A x64
+          if ($LASTEXITCODE) {throw 'Audio helper configure failed'}
+          cmake --build $build --config Release --parallel 2
+          if ($LASTEXITCODE) {throw 'Audio helper compilation failed'}
+      - name: Stage complete package and run regression gates
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $src=Join-Path $env:GITHUB_WORKSPACE 'browser-lab/appliance-integration'
+          $system=Join-Path $env:RUNNER_TEMP 'Browser-Broadcast-Appliance-Region-Audio-Windows-x64/system'
+          $build=Join-Path $env:RUNNER_TEMP 'bst-audio-native/Release'
+          foreach ($file in @('WINDOWS_REGION_UI_PASS.txt','runtime/bst_appliance.exe','tools/ffmpeg.exe','python/python.exe','region_ui.py')) {
+            if (!(Test-Path (Join-Path $system $file))) {throw "Incomplete validated baseline: $file"}
+          }
+          $protected=@('runtime/bst_appliance.exe','camera_source.py','receiver/server.py','receiver/viewer.html','tools/ffmpeg.exe','webm_mse.py')
+          $hashes=@{}
+          foreach($file in $protected){$hashes[$file]=(Get-FileHash (Join-Path $system $file) -Algorithm SHA256).Hash}
+          foreach($file in @('region_audio.py','region_source.py','region_ui.py','appliance.py','engine.py','README.md','test_engine.py','test_region.py','test_region_audio.py','gui_smoke.py','region_ui_smoke.py','region_smoke.py','region_audio_smoke.py')){
+            Copy-Item "$src/$file" $system -Force
+          }
+          Copy-Item "$build/region_audio.exe" "$system/tools/region_audio.exe"
+          $realHash=(Get-FileHash "$system/tools/region_audio.exe" -Algorithm SHA256).Hash
+          icacls "$system/runtime" /grant '*S-1-15-2-2:(OI)(CI)(RX)'
+          if ($LASTEXITCODE) {throw 'Runtime ACL failed'}
+          foreach($test in @('test_engine.py','test_region.py','test_region_audio.py','gui_smoke.py','region_ui_smoke.py','region_smoke.py')){
+            Write-Host "Running $test with packaged Python"
+            & "$system/python/python.exe" "$system/$test"
+            if ($LASTEXITCODE) {throw "Windows validation failed: $test"}
+          }
+          # Fixture is NEVER uploaded; restore exact real helper even on failure.
+          try {
+            Copy-Item "$build/region_audio_fixture.exe" "$system/tools/region_audio.exe" -Force
+            & "$system/python/python.exe" "$system/region_audio_smoke.py" fixture
+            if ($LASTEXITCODE) {throw 'Native fixture audio integration failed'}
+          } finally {
+            Copy-Item "$build/region_audio.exe" "$system/tools/region_audio.exe" -Force
+          }
+          if ((Get-FileHash "$system/tools/region_audio.exe" -Algorithm SHA256).Hash -ne $realHash) {throw 'Wrong audio helper staged'}
+          # Test actual desktop loopback of a self-generated CI measurement tone;
+          # if the hosted machine has no endpoint, report that explicitly.
+          $realOutput = & "$system/python/python.exe" "$system/region_audio_smoke.py" real | Tee-Object -Variable realLines
+          $code=$LASTEXITCODE
+          $realOutput | Write-Host
+          if ($code) {throw 'Actual loopback validation failed'}
+          $result=($realLines | Where-Object { $_ -match '^REGION_NATIVE_LOOPBACK_(PASS|UNAVAILABLE)' } | Select-Object -First 1)
+          if (!$result) {throw 'Actual loopback validation status missing'}
+          foreach($file in $protected){
+            if ((Get-FileHash (Join-Path $system $file) -Algorithm SHA256).Hash -ne $hashes[$file]) {throw "Protected baseline changed: $file"}
+          }
+          foreach($file in @('test_engine.py','test_region.py','test_region_audio.py','gui_smoke.py','region_ui_smoke.py','region_smoke.py','region_audio_smoke.py')){
+            Remove-Item "$system/$file"
+          }
+          Remove-Item "$system/integration-smoke" -Recurse -Force
+          "REGION_AUDIO_GATE=PASS: silent region, system/mic/both simulated audio inputs, timestamp alignment, UI consent and actual native helper compilation. $result" | Set-Content "$system/WINDOWS_REGION_AUDIO_PASS.txt"
+      - name: Upload complete burn-in package
+        uses: actions/upload-artifact@v4
+        with:
+          name: Browser-Broadcast-Appliance-Region-Audio-Windows-x64
+          path: ${{ runner.temp }}/Browser-Broadcast-Appliance-Region-Audio-Windows-x64/
+          retention-days: 14
+          if-no-files-found: error
+      - name: Export diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Region-audio-diagnostics
+          path: |
+            ${{ runner.temp }}/Browser-Broadcast-Appliance-Region-Audio-Windows-x64/system/integration-smoke/**/*.log
+            ${{ runner.temp }}/Browser-Broadcast-Appliance-Region-Audio-Windows-x64/system/integration-smoke/**/report.json
+          if-no-files-found: ignore
