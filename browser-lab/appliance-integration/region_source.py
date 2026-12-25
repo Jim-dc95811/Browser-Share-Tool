@@ -1,4 +1,4 @@
-"""Explicit primary-display rectangle capture. No microphone or desktop audio.
+"""Explicit primary-display rectangle capture with opt-in Windows audio.
 
 The GDI producer reads only the confirmed rectangle, not a full-screen image,
 and letterboxes it before sending to the unchanged native handoff protocol.
@@ -12,6 +12,7 @@ import struct
 import sys
 import threading
 import time
+from region_audio import RegionAudio, MODES, qpc_clock, RATE
 
 WIDTH, HEIGHT, FPS = 1280, 720, 30
 HEADER = struct.Struct("<qqIIII")
@@ -36,6 +37,21 @@ def normalize_region(value):
     if max(y, sh-y-h) < BAR_HEIGHT:
         raise RuntimeError("Leave a small strip above or below the rectangle for Stop.")
     return x, y, w, h, sw, sh
+
+
+def parse_source_spec(value):
+    """A legacy six-integer region is silent. Optional seventh token is mode."""
+    parts=value.split(",") if isinstance(value,str) else value
+    if not isinstance(parts,(tuple,list)) or len(parts) not in (6,7):
+        raise RuntimeError("Invalid region source specification.")
+    mode=parts[6] if len(parts)==7 else "silent"
+    if mode not in MODES:raise RuntimeError("Invalid screen audio selection.")
+    return normalize_region(parts[:6]),mode
+
+
+def serialize_source_spec(value):
+    rect,mode=parse_source_spec(value)
+    return ",".join(map(str,rect if mode=="silent" else (*rect,mode)))
 
 
 def dpi_awareness():
@@ -132,9 +148,9 @@ def fitted_frame(image):
     return output
 
 
-def start_region(region,port,nonce):
+def start_region(spec,port,nonce):
     dpi_awareness()
-    region=normalize_region(region)
+    region,mode=parse_source_spec(spec)
     if len(nonce)!=32 or any(c not in "0123456789abcdef" for c in nonce):
         raise RuntimeError("Invalid local source handoff")
     stop=threading.Event()
@@ -150,20 +166,42 @@ def start_region(region,port,nonce):
                     data+=packet
                     while len(data)>=COMMAND.size:
                         command=COMMAND.unpack_from(data); data=data[COMMAND.size:]
-                        if command[0]==11: return
-            finally: stop.set()
+                        if command[0]==11:return
+            finally:stop.set()
         threading.Thread(target=commands,daemon=True).start()
-        t0=time.monotonic_ns(); due=t0
-        while not stop.is_set():
-            frame=fitted_frame(cap.image()).convert("RGBA").tobytes("raw","BGRA")
-            stamp=(time.monotonic_ns()-t0)//1000
-            try:
-                s.sendall(HEADER.pack(stamp,0,WIDTH,HEIGHT,0,0)+frame)
-            except OSError:
-                if stop.is_set(): break
-                raise
-            due=max(due+1_000_000_000//FPS,time.monotonic_ns())
-            stop.wait(max(0,(due-time.monotonic_ns())/1e9))
+        # Silent remains the default and never opens an audio endpoint.
+        audio=None if mode=="silent" else RegionAudio(mode,stop,qpc_clock())
+        guard=threading.Lock()
+        def send(payload):
+            with guard:s.sendall(payload)
+        try:
+            if audio:audio.open()
+            if stop.is_set():return
+            if audio:
+                # Capture the first image and use QPC for both timelines.
+                frame=fitted_frame(cap.image()).convert("RGBA").tobytes("raw","BGRA")
+                epoch=audio.clock()
+                send(HEADER.pack(0,0,WIDTH,HEIGHT,0,0)+frame)
+                send(HEADER.pack(0,0,0,RATE,2,2))
+                audio.start(epoch,lambda us,pts,n,b:send(HEADER.pack(us,pts,n,RATE,2,1)+b))
+                due=time.monotonic_ns()+1_000_000_000//FPS
+                stop.wait(max(0,(due-time.monotonic_ns())/1e9))
+            else:
+                # Preserve the established silent-source timing path.
+                t0=time.monotonic_ns();due=t0
+            while not stop.is_set():
+                frame=fitted_frame(cap.image()).convert("RGBA").tobytes("raw","BGRA")
+                stamp=max(0,audio.clock()-epoch) if audio else (time.monotonic_ns()-t0)//1000
+                try:send(HEADER.pack(stamp,0,WIDTH,HEIGHT,0,0)+frame)
+                except OSError:
+                    if stop.is_set():break
+                    raise
+                due=max(due+1_000_000_000//FPS,time.monotonic_ns())
+                stop.wait(max(0,(due-time.monotonic_ns())/1e9))
+            if audio and audio.error:raise RuntimeError(audio.error)
+        finally:
+            if audio:audio.close()
+
 
 
 if __name__=="__main__":
