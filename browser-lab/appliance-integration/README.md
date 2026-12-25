@@ -1,9 +1,10 @@
-# Browser Broadcast Appliance — Screen Region Engineering Package
+# Browser Broadcast Appliance — Screen Region Engineering Package (DPI repair)
 
 Windows x64. Separate engineering branch and package; the baseline broadcaster,
 receiver and standalone V6.4 remain unchanged.
 
 Extract the complete archive to a new folder. Double-click **Start Browser Broadcast Appliance.bat**.
+The confirmation dialog auto-fits Windows scaling; the Cancel and Start buttons remain below the preview. The live Stop control adjusts to available screen space.
 Both local windows open, and the broadcaster presents the audience URL and QR code.
 Select the appropriate audience LAN adapter. Connect ordinary web receivers or the
 dedicated receiver to that URL; no receiver update required.
