@@ -22,6 +22,7 @@ import time
 from urllib.parse import urlsplit
 
 from camera_source import start_source
+from region_source import normalize_region
 from webm_mse import WebMOrder
 from lan import bindable
 
@@ -36,11 +37,11 @@ HEADER=struct.Struct("<qqIIII")
 COMMAND=struct.Struct("<iiiiii")
 DELAY=1.2
 NO_WINDOW=getattr(subprocess,"CREATE_NO_WINDOW",0)
-SUPPORTED=(".webm",".mp4",".ogv",".ogg",".opus",".wav",".mp3",".png",".jpg",".jpeg",".gif",".webp",".bmp",".svg",".html",".htm",".txt",".pdf")
+SUPPORTED=(".webm",".ogg",".opus",".wav",".mp3",".png",".jpg",".jpeg",".gif",".webp",".bmp",".svg",".html",".htm")
 FILTERS=[("Browser media and documents"," ".join("*"+x for x in SUPPORTED)),
-         ("Video","*.webm *.mp4 *.ogv"),("Audio","*.ogg *.opus *.wav *.mp3"),
+         ("Video","*.webm"),("Audio","*.ogg *.opus *.wav *.mp3"),
          ("Pictures","*.png *.jpg *.jpeg *.gif *.webp *.bmp *.svg"),
-         ("Documents and pages","*.pdf *.html *.htm *.txt")]
+         ("Local pages","*.html *.htm")]
 
 def require(value, message):
     if not value:raise RuntimeError(message)
@@ -55,6 +56,7 @@ def source_request(kind,value):
             return source_request("file",local)
         return source_request("web",text)
     if kind=="camera":return kind,""
+    if kind=="region":return kind,",".join(map(str,normalize_region(value)))
     if kind=="file":
         p=Path(value).expanduser().resolve()
         require(p.is_file() and p.suffix.lower() in SUPPORTED,"Select a supported local file.")
@@ -258,23 +260,28 @@ class SessionRun:
             if self.stop_event.is_set():return
             h,vl,al=[listen() for _ in range(3)];listeners=[h,vl,al]
             nonce=secrets.token_hex(16)
-            if self.kind=="camera":
+            if self.kind=="region":
+                python=Path(sys.executable)
+                if python.name.lower()=="pythonw.exe":python=python.with_name("python.exe")
+                producer=[str(python),str(ROOT/"region_source.py"),self.value,str(h.getsockname()[1]),nonce]
+            elif self.kind=="camera":
                 self.camera_server=start_source(nonce,0)
                 source_arg=("--camera-test=" if self.fake else "--camera=")+str(self.camera_server.server_port)
             elif self.kind=="file":source_arg="--media="+self.value
             else:source_arg="--url="+self.value
+            if self.kind!="region":
+                producer=[str(self.native),source_arg,"--port="+str(h.getsockname()[1]),"--nonce="+nonce,"--duration-ms=0"]
             native_log=self.log_dir/"producer.log";encoder_log=self.log_dir/"encoder.log"
             with native_log.open("wb") as nlog, encoder_log.open("wb") as elog:
-                self.status="Opening dedicated browser"
-                process=subprocess.Popen([str(self.native),source_arg,"--port="+str(h.getsockname()[1]),
-                       "--nonce="+nonce,"--duration-ms=0"],cwd=self.native.parent,stdin=subprocess.DEVNULL,stdout=nlog,stderr=subprocess.STDOUT,creationflags=NO_WINDOW)
+                self.status="Opening selected screen region" if self.kind=="region" else "Opening dedicated browser"
+                process=subprocess.Popen(producer,cwd=ROOT if self.kind=="region" else self.native.parent,stdin=subprocess.DEVNULL,stdout=nlog,stderr=subprocess.STDOUT,creationflags=NO_WINDOW)
                 rd=threading.Thread(target=self.inbox.reader,args=(h,nonce),daemon=True);rd.start();threads.append(rd)
                 timeout=time.monotonic()+35
                 with self.inbox.lock:
                     while self.inbox.origin is None and not self.inbox.eof and not self.stop_event.is_set() and time.monotonic()<timeout:
                         self.inbox.lock.wait(.25)
                 if self.stop_event.is_set():return
-                require(self.inbox.origin is not None and not self.inbox.error,"No native browser picture: "+str(self.inbox.error or "timeout"))
+                require(self.inbox.origin is not None and not self.inbox.error,"No source picture: "+str(self.inbox.error or "timeout"))
                 self.state.start({"sid":"appliance-"+nonce,"mime":"video/webm;codecs=vp8,opus","quality":"Appliance 720p30"})
                 session=self.state.session
                 self.started=time.monotonic();self.status="Publishing"
@@ -307,7 +314,7 @@ class SessionRun:
                     max_late=max(max_late,time.monotonic()-due)
                     require(max_late<1.5,"Encoder scheduler fell behind")
                     require(not errors and not self.inbox.error,str(errors)+" "+str(self.inbox.error))
-                    require(process.poll() is None and not self.inbox.eof,"Dedicated browser exited")
+                    require(process.poll() is None and not self.inbox.eof,"Source producer exited")
                     require(enc.poll() is None,"Encoder exited; see encoder.log")
                     previous,pcm=self.inbox.tick(i,previous)
                     try:vq.put(previous,timeout=3);aq.put(pcm,timeout=3)
@@ -318,7 +325,7 @@ class SessionRun:
                 vq.put(None,timeout=4);aq.put(None,timeout=4)
                 require(enc.wait(timeout=25)==0,"WebM encoder did not close cleanly")
                 # Explicit native close releases camera permissions/device handles.
-                require(process.wait(timeout=20)==0,"Browser source did not close cleanly")
+                require(process.wait(timeout=20)==0,"Source did not close cleanly")
                 for th in threads:th.join(timeout=5)
                 require(not any(th.is_alive() for th in threads) and not errors and not self.inbox.error,str(errors)+" "+str(self.inbox.error))
                 require(i==0 or self.bytes>0,"No WebM output")
