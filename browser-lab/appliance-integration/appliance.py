@@ -26,9 +26,9 @@ class Presenter:
         self.addresses=addresses;self.closing=False;self.pending_source=None;self.run=None
         self.region_ui=None;self.region_start_queued=False;self.region_run=None
         self.last_frame=None;self.last_motion=0;self.last_status="";self.preview_photo=None
-        self.root.title("Browser Broadcast Appliance — Broadcaster")
+        self.root.title("The Screen Transporter — Broadcaster")
         self.root.geometry("550x760+35+35");self.root.minsize(480,680);self.root.configure(bg=LIGHT)
-        self.browser=tk.Toplevel(root);self.browser.title("Browser Broadcast Appliance — Browser")
+        self.browser=tk.Toplevel(root);self.browser.title("The Screen Transporter — Browser")
         self.browser.geometry("970x690+600+35");self.browser.minsize(720,480)
         self.browser.configure(bg=LIGHT)
         self.root.protocol("WM_DELETE_WINDOW",self.close);self.browser.protocol("WM_DELETE_WINDOW",self.close)
@@ -56,7 +56,7 @@ class Presenter:
 
     def setup_console(self):
         shell=ttk.Frame(self.root,padding=20);shell.pack(fill="both",expand=True)
-        ttk.Label(shell,text="Browser Broadcast Appliance",style="Title.TLabel").pack(anchor="w")
+        ttk.Label(shell,text="The Screen Transporter",style="Title.TLabel").pack(anchor="w")
         ttk.Label(shell,text="Broadcaster  •  Synchronized playback",style="Sub.TLabel").pack(anchor="w",pady=(0,16))
         net=ttk.Frame(shell,style="Card.TFrame",padding=16);net.pack(fill="x")
         ttk.Label(net,text="Audience network",style="Card.TLabel").pack(anchor="w")
@@ -330,6 +330,6 @@ def main():
         subprocess.run(["icacls",str(runtime),"/grant","*S-1-15-2-2:(OI)(CI)(RX)"],check=True,
                        stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
     except Exception as e:
-        messagebox.showerror("Browser Broadcast Appliance",str(e),parent=root);root.destroy();return 1
+        messagebox.showerror("The Screen Transporter",str(e),parent=root);root.destroy();return 1
     root.deiconify();Presenter(root);root.mainloop();return 0
 if __name__=="__main__":sys.exit(main())
