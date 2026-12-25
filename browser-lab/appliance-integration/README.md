@@ -1,4 +1,4 @@
-# Browser Broadcast Appliance — Screen Region Engineering Package (DPI repair)
+# Browser Broadcast Appliance — Screen Region + Optional Audio Engineering Package
 
 Windows x64. Separate engineering branch and package; the baseline broadcaster,
 receiver and standalone V6.4 remain unchanged.
@@ -9,14 +9,14 @@ Both local windows open, and the broadcaster presents the audience URL and QR co
 Select the appropriate audience LAN adapter. Connect ordinary web receivers or the
 dedicated receiver to that URL; no receiver update required.
 
-## Screen region (first scope: picture only)
+## Screen region and optional audio
 
 1. Open your document, presentation or other authorized material in its normal application.
 2. Click **Screen region** in the dedicated browser. Stop any existing broadcast
    if prompted. The broadcaster windows temporarily hide.
 3. Drag a rectangle inside the primary display, leaving a narrow strip above or
    below the rectangle for the live Stop control. Esc cancels.
-4. Inspect the local preview and click **Start broadcast**. The local preview
+4. Inspect the local preview. Optionally select system audio (default output endpoint), microphone (default input), or both. Both boxes start unchecked. Click **Start broadcast**. The local preview
    and selection overlay close; a red outline and Stop control sit outside the
    captured pixels. The usual synchronized WebM stream starts.
 5. Click Stop to end the source and return to the normal broadcaster windows.
@@ -24,9 +24,15 @@ dedicated receiver to that URL; no receiver update required.
 
 **Presenter privacy:** The source is the screen rectangle, not an application
 window. Any other window or notification that overlaps it may appear. Keep
-private content outside the region while live. Screen region has **no microphone
-or system audio in this first test build**, including a silent audio track for
-receiver compatibility. Browser and camera audio retain their existing paths.
+private content outside the region while live. Screen region is silent by default; no audio endpoint is opened until explicitly
+selected and the broadcast is confirmed. System audio is the entire Windows
+default output-device mix, not an audio crop: unrelated application sounds,
+notifications, and local receiver playback on that device can be audible.
+Microphone uses the default input device. When both are selected their samples
+are mixed with headroom. Use headphones or a remote receiver to avoid feedback.
+There is no automatic fallback to another endpoint. If a chosen device is
+unavailable or disconnects, the source stops. Stop the broadcast before changing
+audio selection. Browser and camera audio retain their existing paths.
 Changes to primary display dimensions stop capture; don't change monitor or
 display arrangement while on air. Protected content may be black. On-air
 capture never automatically expands to the full desktop. No screenshots or
@@ -47,3 +53,5 @@ confirm border/controls never appear in the feed, stop and restart normal
 browser/camera sources, and confirm the audience remains synchronized. Check
 the green/red preview gate and report before physical burn-in. Collect only
 the run's producer.log, encoder.log and report.json; no private screen images.
+
+Audio implementation: native Windows WASAPI shared-mode loopback or microphone, 44.1 kHz stereo float, timestamps aligned by QPC and mixed in bounded blocks before the existing Opus encoder. See WINDOWS_REGION_AUDIO_PASS.txt for the automated Windows test status; real microphone performance requires physical testing.
