@@ -71,21 +71,28 @@ def run():
         ui.system_check.invoke()  # hosted desktop may have no audio endpoint
         ui.go_button.invoke()
         until(root,lambda:p.run and p.run.bytes>0 and str(ui.resync_control["state"])=="normal",55)
-        assert root.state()=="withdrawn"
+        assert root.state()=="iconic",root.state()
+        # Restore dashboard on demand without stopping the source; resync from
+        # the actual control window, then minimize and use the strip.
+        root.deiconify();until(root,lambda:root.state()=="normal" and str(p.resync_button["state"])=="normal")
         with p.appliance.state.lock:
             revision=p.appliance.state.group.revision
             sid=p.appliance.state.session.sid
+        p.resync_button.invoke()
+        with p.appliance.state.lock:
+            assert p.appliance.state.group.revision>revision and p.appliance.state.session.sid==sid
+            revision=p.appliance.state.group.revision
+        root.iconify();until(root,lambda:root.state()=="iconic")
         ui.resync_control.invoke()
         with p.appliance.state.lock:
             assert p.appliance.state.group.revision>revision and p.appliance.state.session.sid==sid
-        assert root.state()=="withdrawn"
         ui.stop_control.invoke()
         until(root,lambda:p.run.finished.is_set() and p.region_ui is None and root.state()=="normal",45)
         assert p.run.report["passed"],p.run.report
         fixture.destroy()
         check_viewer()
         assert Path(app.ROOT.parent/"Start The Screen Transporter.bat").is_file()
-        print("SINGLE_WINDOW_GATE=PASS one window; source guard; idle minimize/lobby; cancel; real GDI region; live Resync All; Stop restores control window",flush=True)
+        print("SINGLE_WINDOW_GATE=PASS one window; source guard; idle minimize/lobby; cancel; real GDI region; live minimize/restore; Resync All on dashboard and strip; Stop restores control window",flush=True)
     finally:
         p.close();root.mainloop()
 
