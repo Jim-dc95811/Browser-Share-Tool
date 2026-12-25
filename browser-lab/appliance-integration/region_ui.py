@@ -3,6 +3,7 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 from PIL import ImageTk
 from region_source import normalize_region, native_size, RegionCapture, fitted_frame, BAR_HEIGHT
+from region_audio import MODE_LABEL
 
 
 def selection_from_points(a,b,screen):
@@ -17,7 +18,7 @@ class RegionUI:
         self.start_callback=start; self.stop_callback=stop;self.restore=restore
         self.windows=[]; self.active=True; self.committed=False
         self.screen=native_size(); self.origin=None; self.rect=None
-        self.overlay=None;self.status=None
+        self.overlay=None;self.status=None;self.mode="silent"
         self.root.after(250,self.select)
 
     def destroy_windows(self):
@@ -116,9 +117,16 @@ class RegionUI:
             self.go_button.pack_forget();self.cancel_button.pack_forget()
             self.go_button.pack(side="top",fill="x",pady=(0,4))
             self.cancel_button.pack(side="top",fill="x")
-        caption=ttk.Label(body,text="Silent capture. Anything inside the rectangle may be seen.",
+        audio_panel=ttk.Frame(body);audio_panel.pack(side="bottom",fill="x",pady=(4,0))
+        self.system_audio=tk.BooleanVar(dlg,value=False)
+        self.mic_audio=tk.BooleanVar(dlg,value=False)
+        self.system_check=ttk.Checkbutton(audio_panel,text="System audio (all default output sounds)",variable=self.system_audio)
+        self.mic_check=ttk.Checkbutton(audio_panel,text="Microphone (default input)",variable=self.mic_audio)
+        self.system_check.pack(anchor="w")
+        self.mic_check.pack(anchor="w")
+        caption=ttk.Label(audio_panel,text="Anything inside the rectangle may be seen. Audio is off unless selected.",
                           wraplength=max(100,target_w-44),justify="left")
-        caption.pack(side="bottom",fill="x",pady=(4,0))
+        caption.pack(fill="x",pady=(4,0))
         title=ttk.Label(body,text=f"Selected region: {w} × {h} pixels",
                         font=("Segoe UI",14,"bold"),wraplength=max(100,target_w-44))
         title.pack(side="top",fill="x",pady=(0,5))
@@ -146,6 +154,8 @@ class RegionUI:
 
     def commit(self):
         if not self.active or self.committed:return
+        self.mode=("both" if self.system_audio.get() and self.mic_audio.get() else
+                   "system" if self.system_audio.get() else "mic" if self.mic_audio.get() else "silent")
         self.committed=True; self.destroy_windows()
         x,y,w,h,sw,sh=self.region
         # Red outline is outside the captured pixels. No controls inside ROI.
@@ -186,9 +196,9 @@ class RegionUI:
         self.root.after(300,self.start)
 
     def start(self):
-        if self.active and self.committed:self.start_callback(self.region)
+        if self.active and self.committed:self.start_callback(self.region if self.mode=="silent" else (*self.region,self.mode))
 
     def update(self,run):
         if not self.active or not self.committed:return
         if self.status and run and not run.finished.is_set():
-            self.status.set("ON AIR • Region • Silent" if run.bytes else "Starting region…")
+            self.status.set("ON AIR • "+MODE_LABEL[self.mode] if run.bytes else "Starting • "+MODE_LABEL[self.mode])
