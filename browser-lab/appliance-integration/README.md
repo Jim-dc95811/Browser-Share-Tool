@@ -1,9 +1,11 @@
-# Browser Broadcast Appliance — Screen Region + Optional Audio Engineering Package
+# The Screen Transporter — Windows x64 Final Burn-in Candidate
 
-Windows x64. Separate engineering branch and package; the baseline broadcaster,
-receiver and standalone V6.4 remain unchanged.
+Windows x64. Branding-only release of the validated screen-region + optional audio package.
+The native browser, audio acquisition, encoder, transport, shared-clock behavior,
+and standalone V6.4 remain unchanged. The optional dedicated receiver remains compatible.
+Do not run the old broadcaster and this one simultaneously on the same host and port (8834).
 
-Extract the complete archive to a new folder. Double-click **Start Browser Broadcast Appliance.bat**.
+Extract the complete archive to a new folder. Double-click **Start The Screen Transporter.bat**.
 The confirmation dialog auto-fits Windows scaling; the Cancel and Start buttons remain below the preview. The live Stop control adjusts to available screen space.
 Both local windows open, and the broadcaster presents the audience URL and QR code.
 Select the appropriate audience LAN adapter. Connect ordinary web receivers or the
@@ -54,4 +56,4 @@ browser/camera sources, and confirm the audience remains synchronized. Check
 the green/red preview gate and report before physical burn-in. Collect only
 the run's producer.log, encoder.log and report.json; no private screen images.
 
-Audio implementation: native Windows WASAPI shared-mode loopback or microphone, 44.1 kHz stereo float, timestamps aligned by QPC and mixed in bounded blocks before the existing Opus encoder. See WINDOWS_REGION_AUDIO_PASS.txt for the automated Windows test status; real microphone performance requires physical testing.
+Audio implementation: native Windows WASAPI shared-mode loopback or microphone, 44.1 kHz stereo float, timestamps aligned by QPC and mixed in bounded blocks before the existing Opus encoder. See WINDOWS_REGION_AUDIO_PASS.txt for the inherited automated Windows test status and WINDOWS_SCREEN_TRANSPORTER_PASS.txt for the release regression gate. Physical device and final endurance qualification remain separate.
