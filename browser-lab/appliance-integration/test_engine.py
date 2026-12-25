@@ -4,7 +4,7 @@ import time
 import unittest
 import urllib.request
 from pathlib import Path
-from engine import Appliance, Inbox, SAMPLES, RATE, source_request, FRAME_BYTES
+from engine import Appliance, Inbox, SAMPLES, RATE, source_request, FRAME_BYTES, SUPPORTED
 
 class TimelineTests(unittest.TestCase):
     def test_silent_hold_and_audio_epochs(self):
@@ -29,6 +29,19 @@ class TimelineTests(unittest.TestCase):
         self.assertEqual(source_request("web","example.com"),("web","https://example.com"))
         for url in ("file:///C:/secret","https://u:p@example.com","javascript:alert(1)","http://"):
             with self.assertRaises((RuntimeError,ValueError)):source_request("web",url)
+    def test_address_local_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            for ext in SUPPORTED:
+                p=Path(d)/("Local (test) #1"+ext.upper())
+                p.touch()
+                self.assertEqual(source_request("address",str(p)),source_request("file",p))
+                self.assertEqual(source_request("address",'"'+str(p)+'"'),source_request("file",p))
+            bad=Path(d)/"file.exe";bad.touch()
+            for p in (bad,Path(d)/"missing.pdf"):
+                with self.assertRaises(RuntimeError):source_request("address",str(p))
+        with self.assertRaises(RuntimeError):source_request("address",r"C:\Absent\User.pdf")
+        self.assertEqual(source_request("address","example.com"),("web","https://example.com"))
+        self.assertEqual(source_request("address","http://192.168.2.44:8834"),("web","http://192.168.2.44:8834"))
     def test_read_only_lobby(self):
         a=Appliance("127.0.0.1",0)
         try:
