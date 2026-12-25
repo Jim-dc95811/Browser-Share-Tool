@@ -20,7 +20,7 @@ jobs:
     env:
       PYTHONDONTWRITEBYTECODE: '1'
     steps:
-      - name: Fetch exact refinement commit
+      - name: Fetch exact region-only commit
         shell: pwsh
         run: |
           git init .
@@ -29,14 +29,14 @@ jobs:
           if ($LASTEXITCODE) {throw 'Git fetch failed'}
           git checkout --detach FETCH_HEAD
           if ($LASTEXITCODE) {throw 'Git checkout failed'}
-      - name: Restore exact complete final burn-in package
+      - name: Restore exact refinement package
         uses: actions/download-artifact@v4
         with:
           name: The-Screen-Transporter-Windows-x64-Refinements
           run-id: '51839260883'
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/The Screen Transporter
-      - name: Verify full baseline and stage only refinements
+      - name: Verify baseline and remove embedded browser
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -70,7 +70,7 @@ jobs:
             foreach($test in $tests){Remove-Item "$system/$test" -ErrorAction SilentlyContinue}
           }
           Remove-Item "$system/integration-smoke" -Recurse -Force
-          'REGION_ONLY_GATE=PASS: 20 unit tests, single-window lifecycle, source guard, idle minimize, consent default system audio, read-only firewall, scaling, actual GDI and live shared-clock resync. Physical audio and firewall elevation/receiver reachability require field validation.' | Set-Content "$system/WINDOWS_REGION_ONLY_PASS.txt"
+          'REGION_ONLY_GATE=PASS: 20 unit tests, single-window lifecycle, source guard, idle and on-air minimize/restore, consent default system audio, read-only firewall, scaling, actual GDI and live shared-clock resync. Physical audio and firewall elevation/receiver reachability require field validation.' | Set-Content "$system/WINDOWS_REGION_ONLY_PASS.txt"
       - name: Verify unchanged media engine and inventory
         shell: pwsh
         run: |
