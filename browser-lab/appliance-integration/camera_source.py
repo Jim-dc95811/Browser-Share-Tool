@@ -4,7 +4,7 @@ import threading
 
 PAGE = r"""<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Browser Broadcast Appliance — Camera</title>
+<title>The Screen Transporter — Camera</title>
 <style>
 body {margin:0;background:#0b141e;color:#e9f2fc;font:28px system-ui;overflow:hidden}
 video {width:100vw;height:100vh;object-fit:contain;display:block;background:#101922}
