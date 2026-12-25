@@ -52,6 +52,8 @@ def run():
             until(root,lambda:ui.go_button.winfo_ismapped())
             dlg=ui.confirm_dialog
             inside(ui.go_button,dlg);inside(ui.cancel_button,dlg)
+            inside(ui.system_check,dlg);inside(ui.mic_check,dlg)
+            assert not ui.system_audio.get() and not ui.mic_audio.get()
             assert dlg.winfo_rootx()>=0 and dlg.winfo_rooty()>=0
             assert dlg.winfo_rootx()+dlg.winfo_width()<=sw and dlg.winfo_rooty()+dlg.winfo_height()<=sh
             before=(dlg.winfo_width(),dlg.winfo_height())
@@ -61,16 +63,19 @@ def run():
                 ui.cancel_button.invoke();root.update()
                 assert calls==[("restore",None)],calls
             else:
+                mode={2.0:"system",2.5:"mic",3.0:"both",4.0:"silent"}[requested]
+                if mode in ("system","both"):ui.system_check.invoke()
+                if mode in ("mic","both"):ui.mic_check.invoke()
                 ui.go_button.invoke()
                 until(root,lambda:any(c[0]=="start" for c in calls))
-                assert calls[0]==("start",ui.region),calls
+                assert calls[0]==("start",ui.region if mode=="silent" else (*ui.region,mode)),calls
                 inside(ui.stop_control,ui.control_window)
                 x,y,w,h,*_=ui.region
                 b=ui.control_window
                 assert b.winfo_rooty()+b.winfo_height()<=y or b.winfo_rooty()>=y+h,"Stop bar overlapped selected region"
                 ui.stop_control.invoke();root.update()
                 assert [c[0] for c in calls]==["start","stop","restore"],calls
-            print(f"REGION_UI_PASS scaling={requested} actual={root.tk.call('tk','scaling')} dialog={before} controls visible and functional",flush=True)
+            print(f"REGION_UI_PASS scaling={requested} actual={root.tk.call('tk','scaling')} dialog={before} audio selection, consent controls and Stop visible and functional",flush=True)
     finally:root.destroy()
 
 if __name__=="__main__":run()
