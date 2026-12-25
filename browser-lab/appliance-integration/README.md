@@ -1,20 +1,48 @@
-# Browser Broadcast Appliance — Windows x64 engineering burn-in
-Open **Start Browser Broadcast Appliance.bat** after extracting the entire ZIP.
-No installed Python, FFmpeg, Edge or V6.3/V6.4 broadcaster is required.
-The two windows launch together. Select the host LAN adapter if more than one is detected.
-The broadcaster's QR code and Filing Lady waiting screen appear before any feed.
-Use the dedicated browser address bar, its filtered file chooser, or the camera/microphone button.
-Selecting a source begins broadcasting; the desktop and other browsers are not captured.
-Use Stop broadcast to return to the waiting state. Resync All requests group synchronization.
-The viewer URL uses TCP 8834 to coexist with standalone V6.4. Keep it on a trusted private LAN;
-allow the Python runtime through the Windows firewall on that private network if needed.
-The audience uses its existing browser. An internet connection is only needed for internet sources.
-The capture pipeline produces VP8/Opus WebM, 720p30, with a 10-second synchronized viewer delay.
-File extensions in the chooser are candidates; actual codecs, protected media, websites and
-document rendering depend on the embedded Chromium build. DRM is not bypassed.
-Camera/microphone access requires explicit presenter consent; stop releases those devices.
-No whole-desktop or system-audio capture is included. Engineering diagnostic logs are in system/runs.
-The build is for private engineering evaluation, not a claim of general website/codec compatibility.
-The CEF sandbox remains enabled. The package contains CEF 158.0.7, Python, Pillow and FFmpeg 9.1.0.
-See the respective included licenses and credits. Audit exact redistribution obligations and supply
-corresponding source as required before public redistribution. Preserve the pinned runtime archives.
+# Browser Broadcast Appliance — Screen Region Engineering Package
+
+Windows x64. Separate engineering branch and package; the baseline broadcaster,
+receiver and standalone V6.4 remain unchanged.
+
+Extract the complete archive to a new folder. Double-click **Start Browser Broadcast Appliance.bat**.
+Both local windows open, and the broadcaster presents the audience URL and QR code.
+Select the appropriate audience LAN adapter. Connect ordinary web receivers or the
+dedicated receiver to that URL; no receiver update required.
+
+## Screen region (first scope: picture only)
+
+1. Open your document, presentation or other authorized material in its normal application.
+2. Click **Screen region** in the dedicated browser. Stop any existing broadcast
+   if prompted. The broadcaster windows temporarily hide.
+3. Drag a rectangle inside the primary display, leaving a narrow strip above or
+   below the rectangle for the live Stop control. Esc cancels.
+4. Inspect the local preview and click **Start broadcast**. The local preview
+   and selection overlay close; a red outline and Stop control sit outside the
+   captured pixels. The usual synchronized WebM stream starts.
+5. Click Stop to end the source and return to the normal broadcaster windows.
+   Receivers can consume frames already buffered before Stop.
+
+**Presenter privacy:** The source is the screen rectangle, not an application
+window. Any other window or notification that overlaps it may appear. Keep
+private content outside the region while live. Screen region has **no microphone
+or system audio in this first test build**, including a silent audio track for
+receiver compatibility. Browser and camera audio retain their existing paths.
+Changes to primary display dimensions stop capture; don't change monitor or
+display arrangement while on air. Protected content may be black. On-air
+capture never automatically expands to the full desktop. No screenshots or
+broadcast media are stored during normal use. The Windows native capture path
+uses a rectangle-sized GDI bitmap; it does not alter CEF or the encoder.
+
+Local browser file selection is restricted to the 14 formats that passed the
+Windows file matrix: WebM, OGG, OPUS, WAV, MP3, PNG, JPG, JPEG, GIF, WebP, BMP,
+SVG, HTML and HTM. Use the native application plus screen region to present PDFs,
+office documents and other unsupported formats. Format extensions alone do not
+guarantee codec support.
+
+## Test focus
+
+On a trusted LAN: join multiple receivers, select a non-16:9 region, scroll
+or switch slides, move a harmless window into and out of the rectangle,
+confirm border/controls never appear in the feed, stop and restart normal
+browser/camera sources, and confirm the audience remains synchronized. Check
+the green/red preview gate and report before physical burn-in. Collect only
+the run's producer.log, encoder.log and report.json; no private screen images.
