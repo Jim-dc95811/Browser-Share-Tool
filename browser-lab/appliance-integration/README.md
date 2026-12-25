@@ -1,70 +1,51 @@
-# The Screen Transporter — Windows x64 Refinement Candidate
+# The Screen Transporter — Windows x64, region-only candidate
 
-Windows x64. Branding-only release of the validated screen-region + optional audio package.
-The native browser, audio acquisition, encoder, transport, shared-clock behavior,
-and standalone V6.4 remain unchanged. The optional dedicated receiver remains compatible.
-Do not run the old broadcaster and this one simultaneously on the same host and port (8834).
+Extract the complete ZIP into a new folder. Double-click **Start The Screen Transporter.bat**.
+No separately installed Python, FFmpeg or broadcaster browser is required. Do not run two
+broadcasters on port 8834 on the same host.
 
-Extract the complete archive to a new folder. Double-click **Start The Screen Transporter.bat**.
-The confirmation dialog auto-fits Windows scaling; the Cancel and Start buttons remain below the preview. The live Stop control adjusts to available screen space.
-Both local windows open, and the broadcaster presents the audience URL and QR code.
-Select the appropriate audience LAN adapter. Connect ordinary web receivers or the
-dedicated receiver to that URL; no receiver update required.
+This branch replaces the two presenter windows with one compact control window and removes
+the embedded CEF runtime. The existing region capture, WASAPI audio helper, WebM encoder,
+viewer server, shared clock, receiver, firewall preflight and consent overlay remain unchanged.
+There is no URL bar, file opener or dedicated camera source. Open content, including a camera
+preview, in its ordinary application. The Screen Transporter transmits the selected pixels.
+
+1. Select the audience network. Share the QR or copy the audience URL. Viewers can join before
+   a broadcast; they see File Lady until the feed begins. The dashboard can be minimized.
+2. Click **Screen region**. The control window hides so it cannot accidentally be included
+   in the selection. Draw a rectangle on the primary display with room for the red live strip
+   above or below. Esc cancels.
+3. Confirm the preview and audio choices. System audio is checked by default; microphone
+   is unchecked. Uncheck both for silent capture. Nothing is broadcast before confirmation.
+4. Click **Start broadcast**. The main control window stays hidden. The red rectangle and live
+   strip remain outside the captured pixels. Use **Resync All** during broadcast or **Stop**.
+   Stop restores the dashboard; the viewer may still play buffered content.
+5. Viewers use their ordinary compatible browser or the unchanged dedicated receiver.
+
+720p/30, VP8/Opus, 10-second shared delay. Normal operation does not save screen images or
+media recordings. System audio is the entire default output endpoint mix, not restricted
+to the selected pixels; unrelated application sound, notifications and local receivers may
+be audible. Microphone captures the default input only when explicitly selected. Avoid
+feedback. No selected audio endpoint is opened before confirmation; disconnected or
+unavailable selected endpoints stop the source rather than silently picking another device.
+Anything overlapping the rectangle may be visible, including notifications and private
+windows. Protected content may appear black. A change to primary display dimensions stops
+capture. There is no remote mouse/keyboard control or full-desktop fallback.
 
 ## Windows Firewall preflight
 
-For a selected audience adapter, the broadcaster performs a read-only inspection of the actual
-bundled Python publisher path, active network profile and relevant application-specific inbound
-rules before starting its listener. A firewall rule is not proof that a real receiver can connect.
-The **Firewall…** control offers details and a recheck. If appropriate on a Private network,
-review the explicit IPv4 audience scope and approve one application-specific inbound TCP 8834
-rule through Windows administrator consent. The selected adapter/address and audience ranges
-are scoped; Public profiles and managed restrictions are not changed. No existing rules are
-removed or edited. No rule or elevation is required for local-only use. Verify access with a
-real receiver. Never disable the firewall.
+Preflight inspects the bundled Python publisher, selected local interface, active profile and
+application-specific rules without changes. **Firewall…** offers review/recheck. Only after
+explicit approval of a narrow Private-network inbound TCP 8834 rule, including allowed
+private IPv4 audience ranges, may Windows request administrator consent. Public profiles,
+existing rules and managed restrictions are not changed. Never disable the firewall.
+A real receiver connection is the definitive reachability test.
 
-## Screen region and optional audio
+## Verification and maintenance
 
-1. Open your document, presentation or other authorized material in its normal application.
-2. Click **Screen region** in the dedicated browser. Stop any existing broadcast
-   if prompted. The broadcaster windows temporarily hide.
-3. Drag a rectangle inside the primary display, leaving a narrow strip above or
-   below the rectangle for the live Stop control. Esc cancels.
-4. Inspect the local preview. Optionally select system audio (default output endpoint), microphone (default input), or both. System audio starts checked; uncheck it for a silent region. Microphone starts unchecked. Click **Start broadcast**. The local preview
-   and selection overlay close; a red outline and Resync All / Stop controls sit outside the
-   captured pixels. The usual synchronized WebM stream starts.
-5. Use **Resync All** on the live strip to request the existing shared-clock resync without stopping the source. Click Stop to end the source and return to the normal broadcaster windows.
-   Receivers can consume frames already buffered before Stop.
-
-**Presenter privacy:** The source is the screen rectangle, not an application
-window. Any other window or notification that overlaps it may appear. Keep
-private content outside the region while live. System audio is selected by default; the confirmation preview gives you the option to uncheck it. No audio endpoint opens until the broadcast is explicitly confirmed. System audio is the entire Windows
-default output-device mix, not an audio crop: unrelated application sounds,
-notifications, and local receiver playback on that device can be audible.
-Microphone uses the default input device. When both are selected their samples
-are mixed with headroom. Use headphones or a remote receiver to avoid feedback.
-There is no automatic fallback to another endpoint. If a chosen device is
-unavailable or disconnects, the source stops. Stop the broadcast before changing
-audio selection. Browser and camera audio retain their existing paths.
-Changes to primary display dimensions stop capture; don't change monitor or
-display arrangement while on air. Protected content may be black. On-air
-capture never automatically expands to the full desktop. No screenshots or
-broadcast media are stored during normal use. The Windows native capture path
-uses a rectangle-sized GDI bitmap; it does not alter CEF or the encoder.
-
-Local browser file selection is restricted to the 14 formats that passed the
-Windows file matrix: WebM, OGG, OPUS, WAV, MP3, PNG, JPG, JPEG, GIF, WebP, BMP,
-SVG, HTML and HTM. Use the native application plus screen region to present PDFs,
-office documents and other unsupported formats. Format extensions alone do not
-guarantee codec support.
-
-## Test focus
-
-On a trusted LAN: join multiple receivers, select a non-16:9 region, scroll
-or switch slides, move a harmless window into and out of the rectangle,
-confirm border/controls never appear in the feed, stop and restart normal
-browser/camera sources, and confirm the audience remains synchronized. Check
-the green/red preview gate and report before physical burn-in. Collect only
-the run's producer.log, encoder.log and report.json; no private screen images.
-
-Audio implementation: native Windows WASAPI shared-mode loopback or microphone, 44.1 kHz stereo float, timestamps aligned by QPC and mixed in bounded blocks before the existing Opus encoder. See WINDOWS_REGION_AUDIO_PASS.txt for the inherited automated Windows test status and WINDOWS_SCREEN_TRANSPORTER_PASS.txt for the release regression gate. Physical device and final endurance qualification remain separate.
+The manifest records the exact tested base, every retained file hash, removed CEF payload
+and newly staged files. The existing engine retains dormant compatibility code; the
+region-only UI and source gate do not invoke it. No CEF runtime is packaged. Historical
+test records describe earlier candidates, not additional supported sources here.
+Physical WASAPI endpoints, actual LAN/firewall reachability and long endurance runs
+remain field qualification. Collect only producer.log, encoder.log and report.json.
