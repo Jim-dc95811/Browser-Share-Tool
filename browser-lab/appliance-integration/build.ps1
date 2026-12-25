@@ -59,14 +59,14 @@ if ($Stage -in @('all','compile')) {
 if ($Stage -in @('all','smoke')) {
     $runtime = "$work/build/Release"
     if (!(Test-Path "$runtime/bst_appliance.exe") -or !(Test-Path "$runtime/bst_appliance.dll")) {throw 'Missing runtime binary'}
-    $package = Join-Path $env:RUNNER_TEMP 'Browser-Broadcast-Appliance-Windows-x64'
+    $package = Join-Path $env:RUNNER_TEMP 'Browser-Broadcast-Appliance-Screen-Region-Windows-x64'
     $system = Join-Path $package 'system'
     New-Item -ItemType Directory -Path $system -Force | Out-Null
     Copy-Item $runtime "$system/runtime" -Recurse
     Copy-Item "$sdk/LICENSE.txt" "$system/CEF-LICENSE.txt"
     Copy-Item "$sdk/CREDITS.html" "$system/CEF-CREDITS.html"
     Copy-Item "$src/Start Browser Broadcast Appliance.bat" $package
-    foreach ($name in @('appliance.py','engine.py','camera_source.py','lan.py','webm_mse.py','README.md','smoke.py','gui_smoke.py','test_engine.py')) { Copy-Item "$src/$name" $system }
+    foreach ($name in @('appliance.py','engine.py','camera_source.py','lan.py','webm_mse.py','README.md','smoke.py','gui_smoke.py','test_engine.py','region_source.py','region_ui.py','test_region.py','region_smoke.py')) { Copy-Item "$src/$name" $system }
     Copy-Item "$src/receiver" "$system/receiver" -Recurse
     [IO.File]::WriteAllBytes("$system/receiver/filing-lady.webp",[Convert]::FromBase64String((Get-Content "$system/receiver/filing-lady.webp.b64" -Raw)))
     Remove-Item "$system/receiver/filing-lady.webp.b64"
@@ -95,14 +95,22 @@ if ($Stage -in @('all','smoke')) {
     if ($LASTEXITCODE) {throw 'Local regression failed'}
     & "$system/python/python.exe" "$system/gui_smoke.py"
     if ($LASTEXITCODE) {throw 'Two-window GUI lobby failed'}
-    Checkpoint 'Native Windows end-to-end integration'
+    & "$system/python/python.exe" "$system/test_region.py"
+    if ($LASTEXITCODE) {throw 'Region validation regression failed'}
+    Checkpoint 'Native Windows end-to-end integration' 
     python -m pip install --disable-pip-version-check playwright==1.62.0
     if ($LASTEXITCODE) {throw 'Playwright unavailable'}
     python "$system/smoke.py"
     $result=$LASTEXITCODE
     Get-ChildItem "$system/integration-smoke" -Recurse -Include '*.log','report.json' | ForEach-Object { Write-Host $_.FullName; Get-Content $_.FullName }
     if ($result) {throw 'Windows integration gate failed'}
-    Remove-Item "$system/smoke.py","$system/gui_smoke.py","$system/test_engine.py"
-    'WINDOWS_INTEGRATION_GATE=PASS: two-window lobby, native browser, two Edge receivers, local file, simulated camera and complete WebM decode.' | Set-Content "$system/WINDOWS_INTEGRATION_PASS.txt"
+    Checkpoint 'Actual Windows screen-region capture and encoded privacy gate'
+    & "$system/python/python.exe" "$system/region_smoke.py"
+    $result=$LASTEXITCODE
+    Get-ChildItem "$system/integration-smoke/region" -Recurse -Include '*.log','report.json' | ForEach-Object { Write-Host $_.FullName; Get-Content $_.FullName }
+    if ($result) {throw 'Windows region integration gate failed'}
+    Remove-Item "$system/smoke.py","$system/gui_smoke.py","$system/test_engine.py","$system/test_region.py","$system/region_smoke.py"
+    'WINDOWS_INTEGRATION_GATE=PASS: two-window lobby, native browser, two Edge receivers, local file, simulated camera, selected-region GDI capture, exclusion of surrounding pixels, and complete WebM decode.' | Set-Content "$system/WINDOWS_INTEGRATION_PASS.txt"
+    Remove-Item "$system/integration-smoke" -Recurse -Force
     Checkpoint 'Staged appliance approved for physical three-device burn-in'
 }
