@@ -12,7 +12,8 @@ import threading
 from PIL import Image, ImageTk
 from engine import Appliance, ROOT, FILTERS, source_request, qr_png, WIDTH, HEIGHT
 from lan import discover_lan_addresses
-from region_source import dpi_awareness
+from region_source import dpi_awareness, parse_source_spec
+from region_audio import MODE_LABEL
 from region_ui import RegionUI
 
 NAVY="#152739"; BLUE="#1761a0"; TEAL="#007980"; LIGHT="#edf3f9"; WHITE="#ffffff"; MUTED="#526479"
@@ -193,7 +194,7 @@ class Presenter:
 
     def start_region(self,region):
         if self.closing or not self.region_ui:return
-        self.location.set("Screen region (silent)")
+        self.location.set("Screen region • "+MODE_LABEL[parse_source_spec(region)[1]])
         self.request("region",region)
         if self.run and self.run.kind=="region" and not self.run.finished.is_set():
             self.region_run=self.run
