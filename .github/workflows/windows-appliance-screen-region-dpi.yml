@@ -1,0 +1,79 @@
+name: Windows screen-region DPI repair package
+on:
+  push:
+    branches: [browser-appliance-screen-region-dpi]
+    paths:
+      - 'browser-lab/appliance-integration/**'
+      - '.github/workflows/windows-appliance-screen-region-dpi.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: bst-screen-region-dpi
+  cancel-in-progress: false
+jobs:
+  windows-ui-repair:
+    if: github.ref == 'refs/heads/browser-appliance-screen-region-dpi' && github.repository == 'Jim-dc95811/Browser-Share-Tool'
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - name: Fetch exact repair commit
+        shell: pwsh
+        run: |
+          git init .
+          git remote add origin https://github.com/Jim-dc95811/Browser-Share-Tool.git
+          git fetch --depth=1 origin "$env:GITHUB_SHA"
+          if ($LASTEXITCODE) {throw "Git fetch failed"}
+          git checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE) {throw "Git checkout failed"}
+      - name: Restore previously validated complete appliance
+        uses: actions/download-artifact@v4
+        with:
+          name: Browser-Broadcast-Appliance-Screen-Region-Windows-x64
+          run-id: '51818212643'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/Browser-Broadcast-Appliance-Screen-Region-DPI-Windows-x64
+      - name: Stage UI-only repair and test packaged executable
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $src=Join-Path $env:GITHUB_WORKSPACE 'browser-lab/appliance-integration'
+          $package=Join-Path $env:RUNNER_TEMP 'Browser-Broadcast-Appliance-Screen-Region-DPI-Windows-x64'
+          $system=Join-Path $package 'system'
+          foreach ($file in @('WINDOWS_INTEGRATION_PASS.txt','runtime/bst_appliance.exe','tools/ffmpeg.exe','python/python.exe','region_ui.py')) {
+            if (!(Test-Path (Join-Path $system $file))) {throw "Incomplete validated baseline: $file"}
+          }
+          if (!(Get-Content "$system/WINDOWS_INTEGRATION_PASS.txt" -Raw).Contains('selected-region GDI capture')) {throw 'Baseline region gate unavailable'}
+          $protected=@('runtime/bst_appliance.exe','engine.py','region_source.py','receiver/server.py','receiver/viewer.html','tools/ffmpeg.exe')
+          $hashes=@{}
+          foreach($file in $protected){$hashes[$file]=(Get-FileHash (Join-Path $system $file) -Algorithm SHA256).Hash}
+          Copy-Item "$src/region_ui.py","$src/README.md" $system -Force
+          foreach ($file in @('test_engine.py','test_region.py','gui_smoke.py','region_ui_smoke.py','region_smoke.py')) {Copy-Item "$src/$file" $system}
+          icacls "$system/runtime" /grant '*S-1-15-2-2:(OI)(CI)(RX)'
+          if ($LASTEXITCODE) {throw 'Runtime ACL failed'}
+          foreach($test in @('test_engine.py','test_region.py','gui_smoke.py','region_ui_smoke.py','region_smoke.py')){
+            Write-Host "Running $test with packaged Python"
+            & "$system/python/python.exe" "$system/$test"
+            if ($LASTEXITCODE) {throw "Windows validation failed: $test"}
+          }
+          foreach($file in $protected){
+            if ((Get-FileHash (Join-Path $system $file) -Algorithm SHA256).Hash -ne $hashes[$file]) {throw "Protected baseline changed: $file"}
+          }
+          Remove-Item "$system/test_engine.py","$system/test_region.py","$system/gui_smoke.py","$system/region_ui_smoke.py","$system/region_smoke.py"
+          Remove-Item "$system/integration-smoke" -Recurse -Force
+          'REGION_UI_GATE=PASS: five Tk scalings, visible Cancel/Start, live Stop outside ROI, actual selected-region stream and silent WebM decode. Protected baseline files unchanged.' | Set-Content "$system/WINDOWS_REGION_UI_PASS.txt"
+      - name: Upload complete new appliance folder
+        uses: actions/upload-artifact@v4
+        with:
+          name: Browser-Broadcast-Appliance-Screen-Region-DPI-Windows-x64
+          path: ${{ runner.temp }}/Browser-Broadcast-Appliance-Screen-Region-DPI-Windows-x64/
+          retention-days: 14
+          if-no-files-found: error
+      - name: Export failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Region-DPI-diagnostics
+          path: ${{ runner.temp }}/Browser-Broadcast-Appliance-Screen-Region-DPI-Windows-x64/system/integration-smoke/**/*.log
+          if-no-files-found: ignore
