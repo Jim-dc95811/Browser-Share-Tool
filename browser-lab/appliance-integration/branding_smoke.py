@@ -24,6 +24,9 @@ try:
     assert "Screen region" in list(labels(p.browser))
     assert p.qr.cget("image") and p.lady.cget("image")
     assert p.lobby.cget("text") == "Waiting for media feed"
+    assert "local-only" in p.firewall_status.get()
+    assert str(p.firewall_button.cget("state"))=="disabled"
+    assert not p.resync_region()
     with urllib.request.urlopen(p.appliance.url, timeout=5) as response:
         page = response.read().decode("utf-8")
     assert "<title>The Screen Transporter — Viewer</title>" in page
